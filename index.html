@@ -4832,6 +4832,22 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!el) { el = document.createElement('div'); el.className = 'quantity-detail-status'; el.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:6;font:600 11px/1.2 system-ui,sans-serif;color:#1E3A8A;background:rgba(255,255,255,.9);border:1px solid #CBD5E1;border-radius:6px;padding:2px 6px;pointer-events:none;'; board.appendChild(el); }
       el.textContent = text;
     }
+    let quantityDrawingDetailSeq = 0;
+    const quantityRasterMetaCache = new Map(), quantityRasterTileCache = new Map();
+    function quantityRasterMeta(base) {
+      const m = String(base?.dataset?.pdfKey || '').match(/(EMI_[A-Za-z0-9-]+_(?:PL|P|L))\.pdf/); if (!m) return Promise.resolve(null);
+      const name = m[1];
+      if (!quantityRasterMetaCache.has(name)) quantityRasterMetaCache.set(name, fetch(`plan-tiles/${name}/meta.json`).then(r => r.ok ? r.json() : null).catch(() => null).then(j => j && j.levels ? { ...j, name } : null));
+      return quantityRasterMetaCache.get(name);
+    }
+    function quantityRasterTile(name, ppp, c, r) {
+      const url = `plan-tiles/${name}/L${ppp}/${c}_${r}.webp`;
+      if (quantityRasterTileCache.has(url)) { const v = quantityRasterTileCache.get(url); quantityRasterTileCache.delete(url); quantityRasterTileCache.set(url, v); return v; }
+      const p = fetch(url).then(res => { if (!res.ok) throw new Error('tile ' + res.status); return res.blob(); }).then(b => createImageBitmap(b));
+      quantityRasterTileCache.set(url, p); p.catch(() => quantityRasterTileCache.delete(url));
+      while (quantityRasterTileCache.size > 96) { const k = quantityRasterTileCache.keys().next().value; quantityRasterTileCache.get(k).then(i => { try { i.close(); } catch (_) {} }, () => {}); quantityRasterTileCache.delete(k); }
+      return p;
+    }
     async function quantityDrawingRenderDetail() {
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage');
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
@@ -4850,6 +4866,35 @@ Object.assign(APP_TRANSLATIONS.en, {
       const bw = base.offsetWidth, bx = base.offsetLeft || 0, by = base.offsetTop || 0;
       const lx = bx + (left - cr.left) / z, ly = by + (top - cr.top) / z, lw = (right - left) / z, lh = (bottom - top) / z;
       const t0 = performance.now(); quantityDrawingDetailStatus('Sharpening…');
+      // Fast path: pre-rendered image tiles (plan-tiles/<plan>/) drawn instantly, so iPad does not
+      // have to rasterise heavy vector sheets. Falls back to the live PDF tile below when absent.
+      try {
+        const meta = await quantityRasterMeta(base);
+        if (meta) {
+          const seq = ++quantityDrawingDetailSeq;
+          const ptPerCss = meta.w / bw;
+          const need = (bw / meta.w) * z * dpr;
+          const lv = meta.levels.find(l => l.ppp >= need * 0.85) || meta.levels[meta.levels.length - 1];
+          const x0 = ((left - cr.left) / z) * ptPerCss, y0 = ((top - cr.top) / z) * ptPerCss;
+          const regW = ((right - left) / z) * ptPerCss, regH = ((bottom - top) / z) * ptPerCss;
+          const canvas = document.createElement('canvas'); canvas.className = 'quantity-drawing-detail';
+          canvas.width = Math.ceil((right - left) * dpr); canvas.height = Math.ceil((bottom - top) * dpr);
+          const k = canvas.width / regW, tsPt = meta.ts / lv.ppp;
+          const c0 = Math.max(0, Math.floor(x0 / tsPt)), c1 = Math.min(lv.cols - 1, Math.floor((x0 + regW) / tsPt));
+          const r0 = Math.max(0, Math.floor(y0 / tsPt)), r1 = Math.min(lv.rows - 1, Math.floor((y0 + regH) / tsPt));
+          const jobs = [];
+          for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) jobs.push(quantityRasterTile(meta.name, lv.ppp, c, r).then(img => ({ img, c, r })));
+          const tiles = await Promise.all(jobs);
+          if (seq !== quantityDrawingDetailSeq || stage.querySelector('canvas.quantity-pdf-canvas') !== base || quantityDrawingZoom <= 1.05) return;
+          const ctx = canvas.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.imageSmoothingQuality = 'high';
+          for (const t of tiles) ctx.drawImage(t.img, (t.c * tsPt - x0) * k, (t.r * tsPt - y0) * k, (t.img.width / lv.ppp) * k, (t.img.height / lv.ppp) * k);
+          canvas.style.cssText = `position:absolute !important;left:${lx}px !important;top:${ly}px !important;width:${lw}px !important;height:${lh}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;`;
+          stage.querySelector('canvas.quantity-drawing-detail')?.remove();
+          base.insertAdjacentElement('afterend', canvas);
+          quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s (img L' + lv.ppp + ')'); setTimeout(() => { const el = document.querySelector('.quantity-detail-status'); if (el && /^Sharp ✓/.test(el.textContent)) el.remove(); }, 6000);
+          return;
+        }
+      } catch (err) { console.warn('Raster tile path failed, using PDF tile:', err); }
       try {
         const page = await quantityFloorPage(base); if (!page || stage.querySelector('canvas.quantity-pdf-canvas') !== base) return;
         const v1 = page.getViewport({ scale: 1 });
