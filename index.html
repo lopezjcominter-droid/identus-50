@@ -4830,8 +4830,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const base = stage?.querySelector('canvas.quantity-pdf-canvas');
       try { quantityDrawingDetailTask?.cancel(); } catch (_) {}
       const old = stage?.querySelector('canvas.quantity-drawing-detail');
-      // Very heavy vector sheets take seconds per redraw: keep the full-page render instead of tiling so zoom/pan stays fluid.
-      if (!stage || !board || !base || quantityDrawingZoom <= 1.05 || Number(base.dataset.renderMs || 0) > 1500) { old?.remove(); return; }
+      if (!stage || !board || !base || quantityDrawingZoom <= 1.05) { old?.remove(); return; }
       const br = board.getBoundingClientRect(), cr = base.getBoundingClientRect();
       const left = Math.max(br.left, cr.left), top = Math.max(br.top, cr.top), right = Math.min(br.right, cr.right), bottom = Math.min(br.bottom, cr.bottom);
       if (right - left < 4 || bottom - top < 4) { old?.remove(); return; }
