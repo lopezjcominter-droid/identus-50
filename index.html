@@ -4859,6 +4859,17 @@ Object.assign(APP_TRANSLATIONS.en, {
     // full device resolution (like the floor plan), so iPad stays as sharp as a PC
     // without needing a huge full-page canvas that iOS caps.
     let quantityDrawingDetailTimer = null, quantityDrawingDetailTask = null;
+    // Rotating the iPad changes the board size: drop the stale detail layer and re-sharpen for the new layout.
+    (function () {
+      let timer = null;
+      const refresh = () => { clearTimeout(timer); timer = setTimeout(() => {
+        const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage'); if (!stage) return;
+        stage.querySelector('canvas.quantity-drawing-detail')?.remove();
+        try { quantityApplyDrawingView(); quantityScheduleDrawingPdfQuality(); } catch (_) {}
+        quantityDrawingScheduleDetail();
+      }, 350); };
+      window.addEventListener('resize', refresh); window.addEventListener('orientationchange', refresh);
+    })();
     function quantityDrawingScheduleDetail() { clearTimeout(quantityDrawingDetailTimer); quantityDrawingDetailTimer = setTimeout(quantityDrawingRenderDetail, 450); }
     function quantityDrawingDetailStatus(text) {
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board'); if (!board) return;
