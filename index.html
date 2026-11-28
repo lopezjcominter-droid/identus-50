@@ -4845,7 +4845,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const viewport = page.getViewport({ scale, offsetX: -((left - cr.left) / z) * z * dpr, offsetY: -((top - cr.top) / z) * z * dpr });
         const canvas = document.createElement('canvas'); canvas.className = 'quantity-drawing-detail';
         canvas.width = Math.ceil((right - left) * dpr); canvas.height = Math.ceil((bottom - top) * dpr);
-        canvas.style.cssText = `position:absolute;left:${lx}px;top:${ly}px;width:${lw}px;height:${lh}px;pointer-events:none;`;
+        canvas.style.cssText = `position:absolute !important;left:${lx}px !important;top:${ly}px !important;width:${lw}px !important;height:${lh}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;`;
         const task = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport }); quantityDrawingDetailTask = task;
         await task.promise;
         if (stage.querySelector('canvas.quantity-pdf-canvas') !== base || quantityDrawingZoom <= 1.05) return;
