@@ -4011,6 +4011,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           context.drawImage(raster.bitmap, 0, 0);
         } else {
         const paintSeq = (window.__quantityPaintSeq = (window.__quantityPaintSeq || 0) + 1);
+        const renderStart = performance.now();
         const offscreen = document.createElement('canvas');
         offscreen.width = targetWidth; offscreen.height = targetHeight;
         const offscreenContext = offscreen.getContext('2d', { alpha: false });
@@ -4027,6 +4028,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         context.drawImage(offscreen, 0, 0);
         offscreen.width = 0; offscreen.height = 0;
         canvas.dataset.renderedQuality = String(renderQuality);
+        canvas.dataset.renderMs = String(Math.round(performance.now() - renderStart));
         // Drop PDF.js operator lists / decoded images kept for this page; the
         // pixels are already on the canvas.
         try { page.cleanup(); } catch (_) {}
@@ -4821,14 +4823,15 @@ Object.assign(APP_TRANSLATIONS.en, {
     // full device resolution (like the floor plan), so iPad stays as sharp as a PC
     // without needing a huge full-page canvas that iOS caps.
     let quantityDrawingDetailTimer = null, quantityDrawingDetailTask = null;
-    function quantityDrawingScheduleDetail() { clearTimeout(quantityDrawingDetailTimer); quantityDrawingDetailTimer = setTimeout(quantityDrawingRenderDetail, 200); }
+    function quantityDrawingScheduleDetail() { clearTimeout(quantityDrawingDetailTimer); quantityDrawingDetailTimer = setTimeout(quantityDrawingRenderDetail, 450); }
     async function quantityDrawingRenderDetail() {
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage');
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
       const base = stage?.querySelector('canvas.quantity-pdf-canvas');
       try { quantityDrawingDetailTask?.cancel(); } catch (_) {}
       const old = stage?.querySelector('canvas.quantity-drawing-detail');
-      if (!stage || !board || !base || quantityDrawingZoom <= 1.05) { old?.remove(); return; }
+      // Very heavy vector sheets take seconds per redraw: keep the full-page render instead of tiling so zoom/pan stays fluid.
+      if (!stage || !board || !base || quantityDrawingZoom <= 1.05 || Number(base.dataset.renderMs || 0) > 1500) { old?.remove(); return; }
       const br = board.getBoundingClientRect(), cr = base.getBoundingClientRect();
       const left = Math.max(br.left, cr.left), top = Math.max(br.top, cr.top), right = Math.min(br.right, cr.right), bottom = Math.min(br.bottom, cr.bottom);
       if (right - left < 4 || bottom - top < 4) { old?.remove(); return; }
