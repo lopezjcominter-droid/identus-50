@@ -4843,7 +4843,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityRasterTile(name, ppp, c, r) {
       const url = `plan-tiles/${name}/L${ppp}/${c}_${r}.webp`;
       if (quantityRasterTileCache.has(url)) { const v = quantityRasterTileCache.get(url); quantityRasterTileCache.delete(url); quantityRasterTileCache.set(url, v); return v; }
-      const p = fetch(url).then(res => { if (!res.ok) throw new Error('tile ' + res.status); return res.blob(); }).then(b => createImageBitmap(b));
+      const p = fetch(url).then(res => { if (res.status === 404) return null; if (!res.ok) throw new Error('tile ' + res.status); return res.blob(); }).then(b => b && createImageBitmap(b));
       quantityRasterTileCache.set(url, p); p.catch(() => quantityRasterTileCache.delete(url));
       while (quantityRasterTileCache.size > 96) { const k = quantityRasterTileCache.keys().next().value; quantityRasterTileCache.get(k).then(i => { try { i.close(); } catch (_) {} }, () => {}); quantityRasterTileCache.delete(k); }
       return p;
@@ -4887,7 +4887,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           const tiles = await Promise.all(jobs);
           if (seq !== quantityDrawingDetailSeq || stage.querySelector('canvas.quantity-pdf-canvas') !== base || quantityDrawingZoom <= 1.05) return;
           const ctx = canvas.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.imageSmoothingQuality = 'high';
-          for (const t of tiles) ctx.drawImage(t.img, (t.c * tsPt - x0) * k, (t.r * tsPt - y0) * k, (t.img.width / lv.ppp) * k, (t.img.height / lv.ppp) * k);
+          for (const t of tiles) if (t.img) ctx.drawImage(t.img, (t.c * tsPt - x0) * k, (t.r * tsPt - y0) * k, (t.img.width / lv.ppp) * k, (t.img.height / lv.ppp) * k);
           canvas.style.cssText = `position:absolute !important;left:${lx}px !important;top:${ly}px !important;width:${lw}px !important;height:${lh}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;`;
           stage.querySelector('canvas.quantity-drawing-detail')?.remove();
           base.insertAdjacentElement('afterend', canvas);
