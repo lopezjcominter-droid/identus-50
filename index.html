@@ -448,7 +448,7 @@
         <div class="quantity-toolbar">
           <div><h2>Quantity Control</h2><p>Review the floor plan, select a unit, and track installed quantities from its drawing.</p></div>
           <div class="quantity-actions">
-            <label class="btn btn-secondary" style="cursor:pointer;">📐 Upload Floor Plan<input id="quantityFloorPlanInput" type="file" accept="image/*,.pdf" onchange="quantityHandleFloorPlan(this)" style="display:none"></label>
+            <button id="quantityBuildTilesBtn" class="btn btn-secondary admin-only" type="button" onclick="quantityBuildTiles()" title="Pre-render plans as images so iPad zoom is instant (run once on a PC)">⚡ Prepare iPad tiles</button><label class="btn btn-secondary" style="cursor:pointer;">📐 Upload Floor Plan<input id="quantityFloorPlanInput" type="file" accept="image/*,.pdf" onchange="quantityHandleFloorPlan(this)" style="display:none"></label>
             <button class="btn btn-secondary" onclick="quantityClearFloorPlan()">Clear Plan</button>
           </div>
         </div>
@@ -4869,16 +4869,92 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     let quantityDrawingDetailSeq = 0;
     const quantityRasterMetaCache = new Map(), quantityRasterTileCache = new Map();
+    async function quantityBuildTiles() {
+      if (!quantityIsAdmin() || !sbClient || quantityUsesLocalStorage()) return;
+      const btn = document.getElementById('quantityBuildTilesBtn'); const say = t => { if (btn) btn.textContent = t; };
+      const store = quantityStore(); const set = new Set(); const add = p => { if (p && /\.pdf$/i.test(p) && !/EMI_[A-Za-z0-9-]+_(?:PL|P|L)\.pdf$/.test(p)) set.add(p); };
+      Object.values(store.templates || {}).forEach(t => { add(t.storagePath); Object.values(t.systemDrawings || {}).forEach(d => add(d?.storagePath)); });
+      Object.values(store.sitePlans || {}).forEach(pl => add(pl.storagePath));
+      const bucket = sbClient.storage.from(QUANTITY_STORAGE_BUCKET); const pdfjs = await quantityEnsurePdfJs();
+      pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const list = [...set]; let done = 0, made = 0, failed = 0; const TS = 1024;
+      for (const path of list) {
+        say(`Tiles ${++done}/${list.length}…`);
+        try {
+          const dir = quantityRemoteTileDir(path);
+          const ex = await bucket.list(dir, { search: 'meta.json', limit: 1 }); if (ex.data && ex.data.some(f => f.name === 'meta.json')) continue;
+          const signed = await bucket.createSignedUrl(path, 3600); if (!signed.data?.signedUrl) throw new Error('no url');
+          const pdf = await pdfjs.getDocument({ url: signed.data.signedUrl }).promise; const page = await pdf.getPage(1);
+          const v1 = page.getViewport({ scale: 1 }); const W = v1.width, H = v1.height; const levels = []; const uploads = [];
+          for (const ppp of [1, 2, 4, 8]) {
+            if (W * ppp * H * ppp > 130e6) break;
+            const big = document.createElement('canvas'); big.width = Math.ceil(W * ppp); big.height = Math.ceil(H * ppp);
+            const bctx = big.getContext('2d', { alpha: false }); bctx.fillStyle = '#fff'; bctx.fillRect(0, 0, big.width, big.height);
+            await page.render({ canvasContext: bctx, viewport: page.getViewport({ scale: ppp }) }).promise;
+            const cols = Math.ceil(big.width / TS), rows = Math.ceil(big.height / TS); levels.push({ ppp, cols, rows });
+            for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+              const w = Math.min(TS, big.width - c * TS), h = Math.min(TS, big.height - r * TS);
+              const t = document.createElement('canvas'); t.width = w; t.height = h; const tctx = t.getContext('2d', { alpha: false });
+              tctx.drawImage(big, c * TS, r * TS, w, h, 0, 0, w, h);
+              const px = tctx.getImageData(0, 0, w, h).data; let blank = true; for (let i = 0; i < px.length; i += 4) { if (px[i] < 250) { blank = false; break; } }
+              if (blank) continue;
+              const blob = await new Promise(res => t.toBlob(res, 'image/webp', 1));
+              uploads.push([`${dir}/L${ppp}/${c}_${r}.webp`, blob]);
+            }
+            big.width = big.height = 0;
+          }
+          for (let i = 0; i < uploads.length; i += 6) {
+            const res = await Promise.all(uploads.slice(i, i + 6).map(([p, b]) => bucket.upload(p, b, { contentType: 'image/webp', upsert: true })));
+            const bad = res.find(x => x.error); if (bad) throw bad.error;
+          }
+          const meta = new Blob([JSON.stringify({ w: W, h: H, ts: TS, levels })], { type: 'application/json' });
+          const up = await bucket.upload(`${dir}/meta.json`, meta, { contentType: 'application/json', upsert: true }); if (up.error) throw up.error;
+          made++; try { pdf.destroy(); } catch (_) {}
+        } catch (err) { failed++; console.warn('Tile build failed for', path, err); }
+      }
+      say('⚡ Prepare iPad tiles'); if (typeof toast === 'function') toast(`✅ Tiles ready: ${made} new, ${failed} failed, ${list.length - made - failed} already done`);
+    }
+    function quantityRemoteTileDir(key) { return `${PROJECT_ID}/tiles/${String(key).split('/').pop()}`; }
+    async function quantityRemoteRasterMeta(key) {
+      if (!key || !sbClient || quantityUsesLocalStorage() || /^(blob:|data:)/.test(key)) return null;
+      try {
+        const dir = quantityRemoteTileDir(key);
+        const { data, error } = await sbClient.storage.from(QUANTITY_STORAGE_BUCKET).createSignedUrl(`${dir}/meta.json`, 3600);
+        if (error || !data?.signedUrl) return null;
+        const r = await fetch(data.signedUrl); if (!r.ok) return null;
+        const j = await r.json(); return j && j.levels ? { ...j, name: 'remote:' + dir } : null;
+      } catch (_) { return null; }
+    }
     function quantityRasterMeta(base) {
-      const m = String(base?.dataset?.pdfKey || '').match(/(EMI_[A-Za-z0-9-]+_(?:PL|P|L))\.pdf/); if (!m) return Promise.resolve(null);
-      const name = m[1];
-      if (!quantityRasterMetaCache.has(name)) quantityRasterMetaCache.set(name, fetch(`plan-tiles/${name}/meta.json`).then(r => r.ok ? r.json() : null).catch(() => null).then(j => j && j.levels ? { ...j, name } : null));
-      return quantityRasterMetaCache.get(name);
+      const key = String(base?.dataset?.pdfKey || '');
+      if (!quantityRasterMetaCache.has(key)) {
+        const m = key.match(/(EMI_[A-Za-z0-9-]+_(?:PL|P|L))\.pdf/);
+        const local = m ? fetch(`plan-tiles/${m[1]}/meta.json`).then(r => r.ok ? r.json() : null).catch(() => null).then(j => j && j.levels ? { ...j, name: m[1] } : null) : Promise.resolve(null);
+        quantityRasterMetaCache.set(key, local.then(j => j || quantityRemoteRasterMeta(key)));
+      }
+      return quantityRasterMetaCache.get(key);
+    }
+    let quantityRemoteTilePending = [];
+    function quantityRemoteTileUrl(path) {
+      return new Promise((resolve, reject) => {
+        quantityRemoteTilePending.push({ path, resolve, reject });
+        if (quantityRemoteTilePending.length > 1) return;
+        setTimeout(async () => {
+          const batch = quantityRemoteTilePending; quantityRemoteTilePending = [];
+          try {
+            const { data, error } = await sbClient.storage.from(QUANTITY_STORAGE_BUCKET).createSignedUrls(batch.map(b => b.path), 3600);
+            if (error) throw error;
+            const byPath = new Map((data || []).map(d => [d.path, d]));
+            batch.forEach(b => { const d = byPath.get(b.path); d && d.signedUrl ? b.resolve(d.signedUrl) : b.resolve(null); });
+          } catch (e) { batch.forEach(b => b.reject(e)); }
+        }, 0);
+      });
     }
     function quantityRasterTile(name, ppp, c, r) {
-      const url = `plan-tiles/${name}/L${ppp}/${c}_${r}.webp`;
+      const remote = String(name).startsWith('remote:');
+      const url = remote ? `${name.slice(7)}/L${ppp}/${c}_${r}.webp` : `plan-tiles/${name}/L${ppp}/${c}_${r}.webp`;
       if (quantityRasterTileCache.has(url)) { const v = quantityRasterTileCache.get(url); quantityRasterTileCache.delete(url); quantityRasterTileCache.set(url, v); return v; }
-      const p = fetch(url).then(res => { if (res.status === 404) return null; if (!res.ok) throw new Error('tile ' + res.status); return res.blob(); }).then(b => b && createImageBitmap(b));
+      const p = (remote ? quantityRemoteTileUrl(url) : Promise.resolve(url)).then(u => u ? fetch(u) : { status: 404 }).then(res => { if (res.status === 404 || res.status === 400) return null; if (!res.ok) throw new Error('tile ' + res.status); return res.blob(); }).then(b => b && createImageBitmap(b));
       quantityRasterTileCache.set(url, p); p.catch(() => quantityRasterTileCache.delete(url));
       while (quantityRasterTileCache.size > 96) { const k = quantityRasterTileCache.keys().next().value; quantityRasterTileCache.get(k).then(i => { try { i.close(); } catch (_) {} }, () => {}); quantityRasterTileCache.delete(k); }
       return p;
