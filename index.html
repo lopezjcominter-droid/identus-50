@@ -4977,7 +4977,13 @@ Object.assign(APP_TRANSLATIONS.en, {
       try { quantityDrawingDetailTask?.cancel(); } catch (_) {}
       const old = stage?.querySelector('canvas.quantity-drawing-detail');
       if (!stage || !board || !base || quantityDrawingZoom <= 1.05) { old?.remove(); quantityDrawingDetailStatus(''); return; }
-      const br = board.getBoundingClientRect(), cr = base.getBoundingClientRect();
+      const br = board.getBoundingClientRect(), crBox = base.getBoundingClientRect();
+      // The canvas is letterboxed (object-fit: contain) inside its box, so the drawing occupies a smaller rect
+      // whose shape depends on the board's orientation. All tile maths must use that content rect.
+      const aspect = base.width / Math.max(1, base.height); let cw = crBox.width, ch = crBox.height;
+      if (cw / Math.max(1, ch) > aspect) cw = ch * aspect; else ch = cw / aspect;
+      const cl = crBox.left + (crBox.width - cw) / 2, ct = crBox.top + (crBox.height - ch) / 2;
+      const cr = { left: cl, top: ct, right: cl + cw, bottom: ct + ch, width: cw, height: ch };
       let left = Math.max(br.left, cr.left), top = Math.max(br.top, cr.top), right = Math.min(br.right, cr.right), bottom = Math.min(br.bottom, cr.bottom);
       if (right - left < 4 || bottom - top < 4) { old?.remove(); return; }
       // Draw a margin around the visible area so small pans stay sharp without waiting for a new tile.
@@ -4985,8 +4991,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       left = Math.max(cr.left, left - mw); top = Math.max(cr.top, top - mh); right = Math.min(cr.right, right + mw); bottom = Math.min(cr.bottom, bottom + mh);
       const z = quantityDrawingZoom; let dpr = Math.min(window.devicePixelRatio || 1, 3);
       dpr = Math.min(dpr, Math.sqrt(12e6 / Math.max(1, (right - left) * (bottom - top))));
-      const bw = base.offsetWidth, bx = base.offsetLeft || 0, by = base.offsetTop || 0;
-      const lx = bx + (left - cr.left) / z, ly = by + (top - cr.top) / z, lw = (right - left) / z, lh = (bottom - top) / z;
+      const bw = cw / quantityDrawingZoom, bx = base.offsetLeft || 0, by = base.offsetTop || 0;
+      const lx = bx + (left - crBox.left) / z, ly = by + (top - crBox.top) / z, lw = (right - left) / z, lh = (bottom - top) / z;
       const t0 = performance.now(); quantityDrawingDetailStatus('Sharpening…');
       // Fast path: pre-rendered image tiles (plan-tiles/<plan>/) drawn instantly, so iPad does not
       // have to rasterise heavy vector sheets. Falls back to the live PDF tile below when absent.
