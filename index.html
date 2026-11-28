@@ -2952,6 +2952,27 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantitySetupSystems() {
       return Array.from(document.querySelectorAll('#setupDrawingModelSystem option')).map(o => o.value).filter(Boolean).concat(QUANTITY_SYSTEMS).filter((v, i, a) => a.indexOf(v) === i);
     }
+    // Replacing a model drawing (RFI) keeps the previous drawing + checklist of every assigned unit as a
+    // revision, and records the new drawing as the newest one, so the arrows walk through the versions.
+    function quantityApplyModelDrawingVersioned(store, type, system, file) {
+      const prev = store.templates?.[type]; const old = prev ? quantityModelOwnSystemDrawing(prev, system) : null;
+      const units = old ? quantityModelAssignedUnits(type) : [];
+      const prevDrawing = old ? quantityClone({ ...old, dataUrl: '', source: 'template', checklist: undefined, systemDrawings: undefined }) : null;
+      const result = quantityApplyModelDrawing(store, type, system, file);
+      if (!old) return result;
+      const next = quantityModelSystemDrawing(store.templates[type], system);
+      const nextDrawing = next ? quantityClone({ ...next, dataUrl: '', source: 'template', checklist: undefined, systemDrawings: undefined }) : null;
+      units.forEach(unit => quantityWithSystem(system, () => {
+        const state = quantityUnitState(unit);
+        if (state.drawing && state.drawing.source !== 'template') return; // unit-specific RFI drawing stays as is
+        const nums = state.revisions.map(r => Number(r.revisionNumber)).filter(Number.isFinite); let n = nums.length ? Math.max(...nums) + 1 : 0;
+        if (!state.revisions.length) { const a = quantityRevisionSnapshot(state, `Drawing v${old.version || 1} (before RFI update)`, n++); a.drawing = prevDrawing; state.revisions.unshift(a); }
+        const b = quantityRevisionSnapshot(state, `Drawing v${result.version} (RFI update)`, n); b.drawing = nextDrawing; state.revisions.unshift(b);
+        state.revisions = state.revisions.slice(0, 30); state.lastSavedRevisionId = b.id;
+        quantityStoreUnitState(store, unit, state);
+      }));
+      return result;
+    }
     // Stores one uploaded file as the drawing of type/system. The first drawing
     // of a system is Rev 1 (not an RFI); only replacing that same system's
     // drawing is a revision. Assignments and other systems are untouched.
@@ -3097,7 +3118,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (replacing.length && !confirm(`Replace the ${type} drawing for ${replacing.join(', ')}? This is an RFI revision. Assigned units will use the new drawing; unit-specific RFI drawings remain unchanged.`)) { if (input) input.value = ''; return; }
       quantityReadFile(file, async (dataUrl, name, mime, storagePath) => {
         const store = quantityStore();
-        const results = systems.map(sys => ({ sys, ...quantityApplyModelDrawing(store, type, sys, { dataUrl, name, mime, storagePath }) }));
+        const results = systems.map(sys => ({ sys, ...quantityApplyModelDrawingVersioned(store, type, sys, { dataUrl, name, mime, storagePath }) }));
         const { hasPreviousDrawing, version } = results[0];
         quantitySave(store); const synced = await quantityFlushRemoteSave();
         if (synced === false) { if (message) { message.textContent = 'Could not save to Supabase'; message.style.color = '#B91C1C'; } return; }
@@ -3182,7 +3203,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (status) { status.textContent = `Uploading ${done + 1} of ${items.length}…`; status.style.color = '#475569'; }
         const file = await quantityReadFileAsync(item.file);
         if (!file?.storagePath && !file?.dataUrl) { const cell = document.getElementById(`quantityBulkResult${quantityBulkFiles.indexOf(item)}`); if (cell) cell.innerHTML = '<span style="color:#B91C1C;">Upload failed</span>'; continue; }
-        const results = systems.map(sys => ({ sys, ...quantityApplyModelDrawing(quantityStore(), item.type, sys, file) }));
+        const results = systems.map(sys => ({ sys, ...quantityApplyModelDrawingVersioned(quantityStore(), item.type, sys, file) }));
         const cell = document.getElementById(`quantityBulkResult${quantityBulkFiles.indexOf(item)}`); if (cell) cell.innerHTML = results.map(r => `<span style="color:#15803D;">✓ ${officialFinalEscape(r.sys)} Rev ${r.version}</span>`).join('<br>');
         done++;
       }
@@ -5422,7 +5443,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const activeRevision = state.revisions.length ? state.revisions[quantityRevisionCursor != null ? quantityRevisionCursor : 0] : null;
       const activeRevisionNumber = activeRevision?.revisionNumber ?? activeRevision?.number ?? 0;
       const activeRevisionTimestamp = activeRevision?.savedAt || activeRevision?.createdAt || activeRevision?.updatedAt;
-      const activeRevisionDate = activeRevision && activeRevisionTimestamp ? `Rev ${activeRevisionNumber} · ${new Date(activeRevisionTimestamp).toLocaleString('en-US', { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}` : 'Current working version';
+      const activeRevisionDate = activeRevision && activeRevisionTimestamp ? `Rev ${activeRevisionNumber} · ${new Date(activeRevisionTimestamp).toLocaleString('en-US', { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}` : (() => { const tpl = quantityTemplateFor(quantityCurrentUnit); const d = tpl?.updatedAt ? new Date(tpl.updatedAt) : null; return d && !isNaN(d) ? `Current · drawing v${tpl.version || 1} · ${d.toLocaleString('en-US', { year:'numeric', month:'short', day:'numeric' })}` : 'Current working version'; })();
       const olderDisabled = !state.revisions.length || (quantityRevisionCursor == null ? state.revisions.length <= 1 : quantityRevisionCursor >= state.revisions.length - 1);
       const newerDisabled = quantityRevisionCursor == null || quantityRevisionCursor <= 0;
       const revisionNavLabel = activeRevisionDate;
