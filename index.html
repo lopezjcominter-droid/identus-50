@@ -4892,7 +4892,9 @@ Object.assign(APP_TRANSLATIONS.en, {
           stage.querySelector('canvas.quantity-drawing-detail')?.remove();
           base.insertAdjacentElement('afterend', canvas);
           quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s (img L' + lv.ppp + ')'); setTimeout(() => { const el = document.querySelector('.quantity-detail-status'); if (el && /^Sharp ✓/.test(el.textContent)) el.remove(); }, 6000);
-          return;
+          // Beyond the finest tile level the image would be upscaled (blurry): refine with the live vector tile.
+          if (need <= meta.levels[meta.levels.length - 1].ppp * 1.1) return;
+          quantityDrawingDetailStatus('Sharpening…');
         }
       } catch (err) { console.warn('Raster tile path failed, using PDF tile:', err); }
       try {
