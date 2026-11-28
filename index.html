@@ -4892,12 +4892,30 @@ Object.assign(APP_TRANSLATIONS.en, {
       window.addEventListener('resize', refresh); window.addEventListener('orientationchange', refresh);
     })();
     function quantityDrawingScheduleDetail() { clearTimeout(quantityDrawingDetailTimer); quantityDrawingDetailTimer = setTimeout(quantityDrawingRenderDetail, 450); }
+    // Field diagnostics: a few rows per session describing how the drawing viewer behaves on this device,
+    // so iPad-only problems can be read from the database instead of guessed.
+    let quantityDiagCount = 0, quantityDiagLast = 0;
+    async function quantityDiag(kind, text) {
+      try {
+        if (quantityDiagCount >= 40 || Date.now() - quantityDiagLast < 1500 || !sbClient || quantityUsesLocalStorage()) return;
+        quantityDiagLast = Date.now(); quantityDiagCount++;
+        const q = sel => document.querySelector('#quantityUnitContent ' + sel);
+        const board = q('.quantity-drawing-board'), base = q('canvas.quantity-pdf-canvas'), det = q('canvas.quantity-drawing-detail');
+        const rect = el => { if (!el) return null; const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; };
+        let ink = null;
+        if (det) { try { const c = det.getContext('2d'); let n = 0, t = 0; for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) { const d = c.getImageData(Math.floor(det.width * (i + .5) / 40), Math.floor(det.height * (j + .5) / 40), 1, 1).data; t++; if (d[0] < 235) n++; } ink = +(n / t).toFixed(3); } catch (_) {} }
+        const data = { text, ua: navigator.userAgent.slice(0, 120), win: [innerWidth, innerHeight], dpr: window.devicePixelRatio, touch: navigator.maxTouchPoints, orient: screen.orientation?.type || null, zoom: quantityDrawingZoom, pan: [Math.round(quantityDrawingPanX), Math.round(quantityDrawingPanY)], board: rect(board), base: base && [base.width, base.height, ...rect(base)], det: det && [det.width, det.height, ...rect(det)], ink, unit: quantityCurrentUnit?.apt, key: String(base?.dataset?.pdfKey || '').split('/').pop() };
+        const headers = await quantityAuthHeaders();
+        await proxyFetch(`${SUPABASE_URL}/rest/v1/client_diag`, { method: 'POST', headers, body: JSON.stringify([{ project_id: PROJECT_ID, kind, data }]) });
+      } catch (_) {}
+    }
     function quantityDrawingDetailStatus(text) {
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board'); if (!board) return;
       let el = board.querySelector('.quantity-detail-status');
       if (!text) { el?.remove(); return; }
       if (!el) { el = document.createElement('div'); el.className = 'quantity-detail-status'; el.style.cssText = 'position:absolute;left:6px;bottom:6px;z-index:6;font:600 11px/1.2 system-ui,sans-serif;color:#1E3A8A;background:rgba(255,255,255,.9);border:1px solid #CBD5E1;border-radius:6px;padding:2px 6px;pointer-events:none;'; board.appendChild(el); }
       el.textContent = text;
+      if (text && !/^Sharpening/.test(text)) setTimeout(() => quantityDiag(/failed/i.test(text) ? 'detail-fail' : 'detail', text), 400);
     }
     let quantityDrawingDetailSeq = 0;
     const quantityRasterMetaCache = new Map(), quantityRasterTileCache = new Map();
