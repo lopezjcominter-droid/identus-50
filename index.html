@@ -4814,7 +4814,8 @@ Object.assign(APP_TRANSLATIONS.en, {
         const canvas = document.querySelector('#quantityUnitContent .quantity-pdf-canvas');
         const source = canvas?.dataset?.pdf;
         // Re-render only when more sharpness is actually needed (quality caps at 5).
-        const needed = Math.min(8, Math.max(2, quantityDrawingZoom));
+        // Sharp detail comes from the zoom tile; keep the full-page canvas modest so iPad memory/CPU stay free for it.
+        const needed = 2;
         if (Number(canvas?.dataset?.renderedQuality || 0) >= needed - 0.05) return;
         if (canvas && source) quantityRenderPdf(canvas, source, needed, canvas.dataset.pdfKey || '');
       }, 260);
