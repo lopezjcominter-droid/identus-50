@@ -3383,6 +3383,39 @@ Object.assign(APP_TRANSLATIONS.en, {
       state.history = Array.isArray(state.history) ? state.history : [];
       state.history.unshift({ id: Date.now() + Math.random(), at: new Date().toISOString(), actor: String(getUserName() || 'Admin'), action, details });
       state.history = state.history.slice(0, 100);
+      const entry = state.history[0];
+      // While a historical revision is shown, also record it in the live copy that is restored afterwards.
+      if (quantityRevisionCursor != null && quantityLiveStateSnapshot && quantityLiveStateSnapshot !== state) {
+        quantityLiveStateSnapshot.history = [entry, ...(quantityLiveStateSnapshot.history || [])].slice(0, 100);
+      }
+      quantitySaveHistoryEntry(entry);
+    }
+    let quantityHistoryTableMissing = false;
+    async function quantitySaveHistoryEntry(entry) {
+      try {
+        const unit = quantityCurrentUnit;
+        if (!entry || !unit?.id || quantityHistoryTableMissing || quantityUsesLocalStorage() || !sbClient) return;
+        entry.id = String(entry.id);
+        const headers = await quantityAuthHeaders();
+        const response = await proxyFetch(`${SUPABASE_URL}/rest/v1/quantity_unit_history?on_conflict=id`, { method: 'POST', headers, body: JSON.stringify([{ id: entry.id, project_id: PROJECT_ID, unit_id: String(unit.id), system: quantityCurrentSystem || 'Rough-In', at: entry.at, actor: entry.actor, action: entry.action, details: entry.details }]) });
+        if (response.status === 404) quantityHistoryTableMissing = true;
+        else if (!response.ok) console.warn('History save failed', response.status);
+      } catch (error) { console.warn('History save failed', error); }
+    }
+    async function quantityLoadRemoteHistory(unit) {
+      if (quantityHistoryTableMissing || quantityUsesLocalStorage() || !unit?.id || !sbClient || unit.isSpecialArea) return;
+      const headers = await quantityAuthHeaders();
+      const response = await proxyFetch(`${SUPABASE_URL}/rest/v1/quantity_unit_history?project_id=eq.${encodeURIComponent(PROJECT_ID)}&unit_id=eq.${encodeURIComponent(String(unit.id))}&select=id,system,at,actor,action,details&order=at.desc&limit=300`, { headers });
+      if (response.status === 404) { quantityHistoryTableMissing = true; return; }
+      if (!response.ok) return;
+      const rows = await response.json(); const store = quantityStore();
+      const bySystem = {}; (rows || []).forEach(row => { (bySystem[row.system || 'Rough-In'] = bySystem[row.system || 'Rough-In'] || []).push(row); });
+      Object.entries(bySystem).forEach(([system, list]) => quantityWithSystem(system, () => {
+        const state = quantityUnitState(unit); const have = new Set((state.history || []).map(e => String(e.id)));
+        const merged = (state.history || []).concat(list.filter(r => !have.has(String(r.id))).map(r => ({ id: r.id, at: r.at, actor: r.actor || '', action: r.action || '', details: r.details || '' })));
+        state.history = merged.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 100);
+        quantityStoreUnitState(store, unit, state);
+      }));
     }
     function quantityRevisionSnapshot(state, reason, revisionNumber) {
       const actor = String(getUserName() || 'Admin');
@@ -3609,6 +3642,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           state.revisions.forEach(rev => { const row = quantityRevisionRow(PROJECT_ID, unit.id, system, rev); baseline.set(quantityRevisionRowKey(row), quantityRowsSignature([row])); });
         }));
         quantityLastPersistedRowsBySection.revisions = baseline;
+        try { await quantityLoadRemoteHistory(unit); } catch (error) { console.warn('History load failed', error); }
       })();
       quantityRevisionLoads.set(unitId, promise);
       try { await promise; } catch (error) { quantityRevisionLoads.delete(unitId); console.warn('Quantity revision history unavailable:', error); return; }
@@ -4739,6 +4773,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!quantityCurrentUnit || !quantityIsAdmin()) return;
       const input = document.querySelector('#quantityUnitContent .quantity-rfi-input');
       const note = String(input?.value || '').trim();
+      if (note && quantityRevisionCursor != null) { quantityRestoreLiveRevision(); }
       if (!note) { if (typeof toast === 'function') toast('Enter an RFI or change note first'); return; }
       const store = quantityStore(); store.units = store.units || {};
       const state = quantityUnitState(quantityCurrentUnit); quantityAddHistory(state, 'RFI / Admin note', note);
