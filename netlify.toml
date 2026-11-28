@@ -16,3 +16,8 @@
     X-Permitted-Cross-Domain-Policies = "none"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
+
+[[headers]]
+  for = "/plan-tiles/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
