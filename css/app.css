@@ -1416,3 +1416,5 @@
 @media (max-width: 760px) { .quantity-plan-layout, .quantity-modal-body { grid-template-columns:1fr; } .quantity-filters { grid-template-columns:1fr; } .quantity-plan-board,.quantity-plan-board > img,.quantity-plan-empty { min-height:320px; } .quantity-drawing-board,.quantity-drawing-board > img,.quantity-drawing-empty { min-height:320px; } }
 
 .quantity-plan-media > canvas.quantity-floor-detail { max-width:none; max-height:none; inset:auto; }
+/* iPad portrait: stack checklist above the drawing so the plan gets the full width (sharper, bigger symbols). */
+@media (max-width: 1100px) and (orientation: portrait) { .quantity-modal-body { grid-template-columns:1fr; } .quantity-drawing-board,.quantity-drawing-board > img,.quantity-drawing-empty { min-height:min(70vh,760px); } }
