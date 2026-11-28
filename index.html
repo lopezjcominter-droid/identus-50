@@ -5040,7 +5040,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           canvas.style.cssText = `position:absolute !important;left:${lx}px !important;top:${ly}px !important;width:${lw}px !important;height:${lh}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;`;
           stage.querySelector('canvas.quantity-drawing-detail')?.remove();
           base.insertAdjacentElement('afterend', canvas);
-          quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s (img L' + lv.ppp + ')'); setTimeout(() => { const el = document.querySelector('.quantity-detail-status'); if (el && /^Sharp ✓/.test(el.textContent)) el.remove(); }, 6000);
+          quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s (img L' + lv.ppp + ') · z' + z.toFixed(1) + ' · ' + Math.round(br.width) + '×' + Math.round(br.height) + ' · dpr' + dpr.toFixed(1) + ' · ' + (innerWidth > innerHeight ? 'H' : 'V'));
           // Beyond the finest tile level the image would be upscaled (blurry): refine with the live vector tile.
           if (need <= meta.levels[meta.levels.length - 1].ppp * 1.1) return;
           quantityDrawingDetailStatus('Sharpening…');
