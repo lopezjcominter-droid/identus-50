@@ -5062,8 +5062,25 @@ Object.assign(APP_TRANSLATIONS.en, {
         quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s'); setTimeout(() => { const el = document.querySelector('.quantity-detail-status'); if (el && /^Sharp ✓/.test(el.textContent)) el.remove(); }, 6000);
       } catch (err) { if (err?.name === 'RenderingCancelledException') return; console.warn('Drawing detail render failed:', err); quantityDrawingDetailStatus('Sharpen failed: ' + String(err?.message || err).slice(0, 80)); }
     }
+    // A narrow board (iPad portrait) shows the sheet small, so allow more zoom there to reach the same detail.
+    function quantityMaxDrawingZoom() {
+      const base = document.querySelector('#quantityUnitContent canvas.quantity-pdf-canvas');
+      const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
+      const w = Math.min(base?.offsetWidth || 0, board?.clientWidth || 0) || 520;
+      return Math.max(10, Math.min(24, Math.round(5200 / Math.max(200, w))));
+    }
+    // Zoom around a point of the board (default: its centre) so the drawing stays in view.
+    function quantityZoomAround(next, px, py) {
+      const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
+      const z0 = quantityDrawingZoom; const z1 = Math.max(.5, Math.min(quantityMaxDrawingZoom(), next));
+      if (board && z0 > 0) {
+        const cx = px == null ? board.clientWidth / 2 : px, cy = py == null ? board.clientHeight / 2 : py;
+        quantityDrawingPanX = cx - (cx - quantityDrawingPanX) * (z1 / z0); quantityDrawingPanY = cy - (cy - quantityDrawingPanY) * (z1 / z0);
+      }
+      quantityDrawingZoom = z1;
+    }
     function quantityAdjustDrawingZoom(delta) {
-      quantityDrawingZoom = Math.max(.5, Math.min(10, quantityDrawingZoom + delta));
+      quantityZoomAround(quantityDrawingZoom + delta);
       quantityApplyDrawingView();
       quantityScheduleDrawingPdfQuality();
     }
@@ -5097,7 +5114,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (!quantityPinch || event.touches.length < 2) return;
         event.preventDefault();
         const m = mid(event.touches, quantityPinch.rect);
-        quantityDrawingZoom = Math.max(.5, Math.min(10, quantityPinch.z0 * dist(event.touches) / quantityPinch.d0));
+        quantityDrawingZoom = Math.max(.5, Math.min(quantityMaxDrawingZoom(), quantityPinch.z0 * dist(event.touches) / quantityPinch.d0));
         quantityDrawingPanX = m.x - quantityPinch.lx * quantityDrawingZoom;
         quantityDrawingPanY = m.y - quantityPinch.ly * quantityDrawingZoom;
         if (!quantityPinch.frame) quantityPinch.frame = requestAnimationFrame(() => { if (quantityPinch) quantityPinch.frame = 0; quantityApplyDrawingView(); });
@@ -5156,7 +5173,8 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function quantityDrawingWheel(event) {
       event.preventDefault();
-      quantityDrawingZoom = Math.max(.5, Math.min(10, quantityDrawingZoom + (event.deltaY < 0 ? .25 : -.25)));
+      const wb = (event.currentTarget && event.currentTarget.getBoundingClientRect) ? event.currentTarget.getBoundingClientRect() : null;
+      quantityZoomAround(quantityDrawingZoom + (event.deltaY < 0 ? .25 : -.25), wb ? event.clientX - wb.left : null, wb ? event.clientY - wb.top : null);
       quantityApplyDrawingView();
       quantityScheduleDrawingPdfQuality();
     }
@@ -5195,7 +5213,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityDrawingTouchMove(event) {
       if (event.touches.length !== 2 || !quantityDrawingTouchStartDistance) return;
       event.preventDefault();
-      quantityDrawingZoom = Math.max(.5, Math.min(10, quantityDrawingTouchStartZoom * (quantityTouchDistance(event.touches) / quantityDrawingTouchStartDistance)));
+      quantityDrawingZoom = Math.max(.5, Math.min(quantityMaxDrawingZoom(), quantityDrawingTouchStartZoom * (quantityTouchDistance(event.touches) / quantityDrawingTouchStartDistance)));
       quantityApplyDrawingView();
     }
     function quantityDrawingTouchEnd(event) {
