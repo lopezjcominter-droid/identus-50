@@ -4863,7 +4863,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (stage.querySelector('canvas.quantity-pdf-canvas') !== base || quantityDrawingZoom <= 1.05) return;
         stage.querySelector('canvas.quantity-drawing-detail')?.remove();
         base.insertAdjacentElement('afterend', canvas);
-        quantityDrawingDetailStatus(''); 
+        quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s'); setTimeout(() => { const el = document.querySelector('.quantity-detail-status'); if (el && /^Sharp ✓/.test(el.textContent)) el.remove(); }, 6000);
       } catch (err) { if (err?.name === 'RenderingCancelledException') return; console.warn('Drawing detail render failed:', err); quantityDrawingDetailStatus('Sharpen failed: ' + String(err?.message || err).slice(0, 80)); }
     }
     function quantityAdjustDrawingZoom(delta) {
