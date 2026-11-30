@@ -68,15 +68,32 @@
     if (!res.ok || !body.signedURL) throw new Error('link');
     return `${SUPABASE_URL}/storage/v1${body.signedURL}`;
   }
-  let url;
-  try { url = await freshUrl(); }
+  // iPad Safari drops background tabs to free memory and reloads them: keep the
+  // PDF in the browser cache so a reload does not download it from storage again.
+  const CACHE = 'pdf-viewer-docs-v1'; const cacheKey = path ? `https://pdf-cache.invalid/${bucket}/${path}` : null;
+  async function cachedBytes() {
+    if (!cacheKey || !('caches' in window)) return null;
+    try { const c = await caches.open(CACHE); const hit = await c.match(cacheKey); return hit ? await hit.arrayBuffer() : null; } catch (_) { return null; }
+  }
+  async function storeBytes(res) {
+    if (!cacheKey || !('caches' in window)) return;
+    try {
+      const c = await caches.open(CACHE); await c.put(cacheKey, res);
+      const keys = await c.keys(); for (const k of keys.slice(0, Math.max(0, keys.length - 6))) await c.delete(k);
+    } catch (_) {}
+  }
+  let url; let cachedPdf = await cachedBytes();
+  try { if (!cachedPdf) url = await freshUrl(); }
   catch (e) { return fail(e.message === 'signin' ? 'Your sign-in needs a refresh: open Identus 50 in another tab (it renews it), then reload this tab.' : 'Could not open the document. Reload this tab or open it again from the chat.'); }
-  if (!url || !/^https:\/\/[a-z0-9-]+\.supabase\.co\//i.test(url)) return fail('Document link is missing. Open it again from the chat.');
+  if (!cachedPdf && (!url || !/^https:\/\/[a-z0-9-]+\.supabase\.co\//i.test(url))) return fail('Document link is missing. Open it again from the chat.');
   $('download').onclick = async () => { try { window.open(await freshUrl(), '_blank'); } catch (_) { alert('Sign in again to download.'); } };
 
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   let pdf;
-  try { pdf = await pdfjsLib.getDocument({ url }).promise; }
+  try {
+    if (!cachedPdf) { const res = await fetch(url); if (!res.ok) throw new Error('download'); storeBytes(res.clone()); cachedPdf = await res.arrayBuffer(); }
+    pdf = await pdfjsLib.getDocument({ data: cachedPdf }).promise;
+  }
   catch (e) { return fail('Could not open the document. Reload this tab to try again.'); }
 
   const total = pdf.numPages; $('total').textContent = total; $('pageInput').max = total;
