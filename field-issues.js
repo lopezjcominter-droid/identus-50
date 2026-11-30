@@ -205,8 +205,10 @@
   window.fiDelete = async id => {
     if (!confirm('Delete this issue and its record? This cannot be undone.')) return;
     if (isPending(id)) { await qOp(st => st.delete(id)); issues = issues.filter(x => x.id !== id); rerender(); return; }
+    const gone = issues.find(x => x.id === id);
     const { error } = await client().from('field_issues').delete().eq('id', id);
     if (error) { note(`❌ ${error.message}`); return; }
+    if (gone && window.removeStoredPhotos) window.removeStoredPhotos([...(gone.photos || []), ...(gone.resolution_photos || []), ...(gone.resolution_history || []).flatMap(h => h.photos || [])]);
     issues = issues.filter(x => x.id !== id); rerender();
   };
   // Download all photos of one issue.
