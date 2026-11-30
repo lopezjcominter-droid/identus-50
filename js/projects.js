@@ -121,7 +121,7 @@
       </div>`;
     };
     const draw = q => {
-      const shown = rows.filter(r => tabOf(r) === tab).filter(r => !q || `${r.name} ${r.address} ${r.client || ''} ${r.contractor || ''} ${r.permit_number || ''}`.toLowerCase().includes(q));
+      const shown = rows.filter(r => tabOf(r) === tab).filter(r => !q || [r.name, r.address, r.client, r.contractor, r.permit_number].some(v => String(v || '').toLowerCase().startsWith(q)));
       ov.querySelector('#ppList').innerHTML = shown.length ? shown.map(card).join('') : `<p style="color:#64748B;padding:10px;">${tab === 'active' ? 'No projects found.' : `No ${tab} projects.`}</p>`;
       active = -1;
       ov.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => {
