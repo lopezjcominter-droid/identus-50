@@ -204,7 +204,7 @@
           <div class="table-container">
             <div style="display: flex; justify-content: flex-start; align-items: center; gap: 24px; margin-bottom: 16px; padding: 0 16px; padding-top: 16px;">
               <div class="table-title">Units List</div>
-<input type="search" id="unitsSearchInput" placeholder="Search units..." autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="search" enterkeyhint="search" role="searchbox" aria-autocomplete="none" data-form-type="other" data-bv-autocomplete="off" data-lpignore="true" data-1p-ignore="true" readonly onpointerdown="this.removeAttribute('readonly')" onkeydown="this.removeAttribute('readonly')" oninput="if(window.isCredentialSearchValue && window.isCredentialSearchValue(this.value)){this.value='';} handleUnitsSearch()" style="max-width: 200px; padding: 8px 12px; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 12px; color: #6B7280; background: white; margin-left: -8px;">
+<input type="search" id="unitsSearchInput" placeholder="Search units..." autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="search" enterkeyhint="search" role="searchbox" aria-autocomplete="none" data-form-type="other" data-bv-autocomplete="off" data-lpignore="true" data-1p-ignore="true" oninput="if(window.isCredentialSearchValue && window.isCredentialSearchValue(this.value)){this.value='';} handleUnitsSearch()" style="max-width: 200px; padding: 8px 12px; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 12px; color: #6B7280; background: white; margin-left: -8px;">
               <div style="flex: 1;"></div>
               <div id="unitsCounter" style="font-size: 12px; color: #1F2937; font-weight: 700; white-space: nowrap;">Showing 0 of 0</div>
             </div>
@@ -332,7 +332,7 @@
           <div class="insp-card-body">
             <div class="insp-search-box">
               <span class="insp-search-icon">🔍</span>
-              <input type="search" id="insp-unit-search" placeholder="Search unit (e.g. 1101, CH-001, Building 2)..." oninput="if(window.isCredentialSearchValue && window.isCredentialSearchValue(this.value)){this.value='';} inspSearchUnits(this.value)" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="search" enterkeyhint="search" readonly onpointerdown="this.removeAttribute('readonly')" onkeydown="this.removeAttribute('readonly')">
+              <input type="search" id="insp-unit-search" placeholder="Search unit (e.g. 1101, CH-001, Building 2)..." oninput="if(window.isCredentialSearchValue && window.isCredentialSearchValue(this.value)){this.value='';} inspSearchUnits(this.value)" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="search" enterkeyhint="search">
             </div>
             <div id="insp-search-results" style="display:none"></div>
             <div class="insp-empty" id="insp-search-hint">
@@ -459,7 +459,7 @@
           <label style="font-size:12px;color:#475569;font-weight:600;">Floor
             <select id="quantityFloorSelect" class="form-select" onchange="quantityHandlePlanContextChange()" style="margin-left:6px;min-width:145px;"></select>
           </label>
-          <input id="quantityUnitSearch" type="search" placeholder="Search unit..." oninput="if(window.isCredentialSearchValue && window.isCredentialSearchValue(this.value)){this.value='';} quantityHandleUnitSearch()" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="search" enterkeyhint="search" readonly onpointerdown="this.removeAttribute('readonly')" onkeydown="this.removeAttribute('readonly')" data-form-type="other" data-lpignore="true" data-1p-ignore="true" style="padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;max-width:220px;">
+          <input id="quantityUnitSearch" type="search" placeholder="Search unit..." oninput="if(window.isCredentialSearchValue && window.isCredentialSearchValue(this.value)){this.value='';} quantityHandleUnitSearch()" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="search" enterkeyhint="search" data-form-type="other" data-lpignore="true" data-1p-ignore="true" style="padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;max-width:220px;">
           <span id="quantityAdminHint" style="font-size:12px;color:#64748B;"></span>
         </div>
         <div class="quantity-template-tools" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;">
@@ -622,7 +622,7 @@
 
       <div class="form-actions">
         <button type="button" class="btn btn-secondary" onclick="closeDetailsModal()">Close</button>
-        <button type="button" class="btn btn-primary" onclick="openAddEventModal()">+ Add Event/Photo</button>
+        <button type="button" class="btn btn-primary" id="detailsAddEventBtn" onclick="openAddEventModal()">+ Add Event/Photo</button>
       </div>
     </div>
   </div>
@@ -10322,6 +10322,9 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       }
       const unit = currentDetailsUnit;
       let html = '';
+      // "Add Event/Photo" belongs to the Photos tab only; the other tabs have their own actions.
+      const addEvBtn = document.getElementById('detailsAddEventBtn');
+      if (addEvBtn) addEvBtn.style.display = tab === 'photos' ? '' : 'none';
 
       if (tab === 'overview') {
         SYSTEMS.forEach(sysName => {
