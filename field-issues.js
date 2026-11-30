@@ -456,10 +456,7 @@ This is an automated message. Please do not reply to this e-mail. For questions,
   // Used by the unit Closeout PDF.
   window.fiIssuesForUnit = async unit => { try { await load(); } catch (_) {} return issues.filter(i => i.apt === String(unit.apt) && (!unit.building || !i.building || i.building === unit.building)); };
   window.fiFilter = f => { filter = f; rerender(); };
-  // Browsers sometimes autofill the signed-in e-mail here: never search by an e-mail.
-  const looksLikeEmail = v => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v || '').trim());
-  setInterval(() => { const el = document.getElementById('fiSearch'); if (el && looksLikeEmail(el.value)) { el.value = ''; if (search) window.fiSearchInput(''); } }, 800);
-  window.fiSearchInput = v => { if (looksLikeEmail(v)) { const el = document.getElementById('fiSearch'); if (el) el.value = ''; v = ''; } search = String(v || '').toLowerCase().trim(); const host = document.getElementById('fiList'); if (host) host.innerHTML = visible(currentUnit).map(card).join('') || '<div class="fi-empty">No issues.</div>'; };
+  window.fiSearchInput = v => { search = String(v || '').toLowerCase().trim(); const host = document.getElementById('fiList'); if (host) host.innerHTML = visible(currentUnit).map(card).join('') || '<div class="fi-empty">No issues.</div>'; };
 
   let currentUnit = null;
   function rerender() {
