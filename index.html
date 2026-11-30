@@ -10917,6 +10917,22 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         return sbClient.storage.from(STORAGE_BUCKET).getPublicUrl(path).data.publicUrl;
       } catch (e) { storageOk = false; throw e; }
     }
+    // Delete stored photos (and their small copies) of a record that was removed.
+    // Only files in this app's photo folder; data: and outside URLs are ignored.
+    window.removeStoredPhotos = async function (urls) {
+      try {
+        if (!sbClient || LOCAL_PROJECT_MODE) return;
+        const marker = `/object/public/${STORAGE_BUCKET}/`;
+        const paths = [];
+        (urls || []).forEach(u => {
+          const s = String(u || ''); const i = s.indexOf(marker); if (i < 0) return;
+          const p = decodeURIComponent(s.slice(i + marker.length).split('?')[0]);
+          if (!p.startsWith('photos/')) return;
+          paths.push(p); if (/\.jpe?g$/i.test(p)) paths.push(p.replace(/\.jpe?g$/i, '_t.jpg'));
+        });
+        if (paths.length) await sbClient.storage.from(STORAGE_BUCKET).remove(paths);
+      } catch (e) { console.warn('Photo cleanup skipped:', e); }
+    };
     async function readAndCompressPhotos(files, quality = 0.6, userName = '') {
       const photoStamp = photoStampText(userName);
       const base64s = await Promise.all(files.map(f => compressImage(f, quality, photoStamp)));
