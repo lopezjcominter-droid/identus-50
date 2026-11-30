@@ -3394,7 +3394,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       try {
         quantityCurrentSystem = system;
         const state = quantityUnitState(unit);
-        return (state.history || []).find(entry => entry.action === 'Installed mark added' || entry.action === 'Revision saved')?.at || new Date().toISOString();
+        return (state.history || []).find(entry => entry.action === 'Installed mark added' || entry.action === 'Revision saved')?.at || '';
       } finally { quantityCurrentSystem = previous; }
     }
     function quantityClone(value) {
@@ -13906,7 +13906,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
           Object.entries(unit.systems || {}).forEach(([system, value]) => {
           if ((Number(value.progress) || 0) < 100) return;
           const completedEvent = (value.events || []).filter(event => (Number(event.progress) || 0) >= 100).sort((a, b) => Date.parse(a.timestamp || a.date || 0) - Date.parse(b.timestamp || b.date || 0)).at(-1);
-          const completedAt = Date.parse(completedEvent?.timestamp || completedEvent?.date || completedEvent?.createdAt || '') || (QUANTITY_SYSTEMS.includes(system) ? Date.parse(quantityCompletionDate(unit, system)) : Date.now());
+          const completedAt = Date.parse(completedEvent?.timestamp || completedEvent?.date || completedEvent?.createdAt || '') || (QUANTITY_SYSTEMS.includes(system) ? (Date.parse(quantityCompletionDate(unit, system)) || Number(byKey.get(`${unit.id || unit.apt}|${system}`)?.completedAt) || 1) : Date.now());
           const key = `${unit.id || unit.apt}|${system}`;
           activeKeys.add(key);
           const prior = byKey.get(key);
@@ -14197,8 +14197,8 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
 <script src="field-issues.js" defer></script>
 <script src="js/projects.js" defer></script>
 <script>
-// Search and normal text boxes must never offer saved e-mails / passwords
-// (the browser treated them like a sign-in form). The sign-in form keeps it.
+// Search and normal text boxes must not offer saved e-mails / passwords. Fields stay editable
+// (no read-only trick: it stops the iPad keyboard) and are never cleared automatically.
 (function () {
   const skip = el => el.closest('#loginOverlay, form[data-auth], .auth-form') || ['password', 'email'].includes(el.type) || /lg(Email|Pass)/.test(el.id || '');
   const tame = el => {
@@ -14208,26 +14208,9 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
     el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off'); el.setAttribute('autocapitalize', 'off'); el.setAttribute('spellcheck', 'false');
     el.setAttribute('data-lpignore', 'true'); el.setAttribute('data-1p-ignore', 'true'); el.setAttribute('data-bwignore', 'true'); el.setAttribute('data-form-type', 'other');
     if (!el.name || /mail|user|login|pass/i.test(el.name)) el.setAttribute('name', 'f' + Math.random().toString(36).slice(2, 9));
-    if ((el.type === 'search' || /search|buscar|filter/i.test((el.placeholder || '') + ' ' + (el.id || ''))) && !el.readOnly) {
-      el.readOnly = true;
-      const unlock = () => { el.readOnly = false; };
-      el.addEventListener('pointerdown', unlock, { once: true });
-      el.addEventListener('keydown', unlock, { once: true });
-    }
   };
   document.addEventListener('focusin', e => tame(e.target), true);
   document.querySelectorAll('input').forEach(tame);
-  // Every search box: if the browser drops the signed-in e-mail in it, clear it
-  // and re-run that search so the list is not filtered by an e-mail.
-  const isSearch = el => el.type === 'search' || /search|buscar|filter/i.test((el.placeholder || '') + ' ' + (el.id || '') + ' ' + (el.className || ''));
-  const isEmail = v => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v || '').trim());
-  const clean = el => {
-    if (!el || el.tagName !== 'INPUT' || skip(el) || !isSearch(el) || !isEmail(el.value)) return;
-    el.value = '';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-  ['input', 'change', 'focusin', 'animationstart'].forEach(type => document.addEventListener(type, e => clean(e.target), true));
-  setInterval(() => document.querySelectorAll('input').forEach(clean), 1000);
 })();
 </script>
 </body>
