@@ -164,7 +164,7 @@ async function buildReportOnce(projectId, settings, now, opts) {
   const half = (W - 2 * M - 12) / 2;
   const h1 = table(M, 'Aging (open)', aging, half), h2 = table(M + half + 12, 'Open by type', types.length ? types : [['None', 0]], half);
   y -= Math.max(h1, h2) + 16;
-  const section = t => { need(30); page.drawText(t, { x: M, y, size: 12, font: bold, color: BLUE }); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.7, color: rgb(0.8, 0.84, 0.88) }); y -= 18; };
+  const section = t => { need(30 + 110); page.drawText(t, { x: M, y, size: 12, font: bold, color: BLUE }); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.7, color: rgb(0.8, 0.84, 0.88) }); y -= 18; };
   const photoRow = async urls => {
     const list = (urls || []).slice(0, opts.perIssue); if (!list.length) return;
     const pw = (W - 2 * M - 30) / 3, ph = 105; need(ph + 6); let x = M + 10;
@@ -173,7 +173,9 @@ async function buildReportOnce(projectId, settings, now, opts) {
   };
   const issueBlock = async (i, n, resolved) => {
     const desc = wrap(i.description || 'No description', 10, bold, W - 2 * M - 20);
-    need(48 + desc.length * 12);
+    const nPh = Math.min(((resolved ? i.resolution_photos : i.photos) || []).length || 0, opts.perIssue);
+    const fixLines = resolved ? wrap(`Corrective action: ${i.resolution_note || ''}`, 9, font, W - 2 * M - 30).length : 0;
+    need(48 + desc.length * 12 + (resolved ? fixLines * 11 + 28 : 0) + (nPh ? 111 : 0));
     const top = y; const bar = resolved ? GREEN : RED;
     let x = M + 10;
     if (n) { page.drawRectangle({ x, y: y - 11, width: 16, height: 12, color: BLUE }); page.drawText(String(n), { x: x + 4, y: y - 9, size: 8, font: bold, color: rgb(1, 1, 1) }); x += 22; }

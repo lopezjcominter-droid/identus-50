@@ -3961,6 +3961,13 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!raster && wantsBaseView && !quantitySkipPersistedRaster.delete(pdfKey)) {
         raster = await quantityLoadPersistedRaster(pdfKey);
         if (job.cancelled || !canvas.isConnected) { try { raster?.bitmap.close(); } catch (_) {} return; }
+        // A raster saved while the plan was shown in a small box is blurry when reused in a bigger one:
+        // render again when the saved image is clearly smaller than what the screen needs.
+        if (raster) {
+          const host = canvas.closest('.quantity-plan-media') || canvas.parentElement;
+          const needPx = ((host?.clientWidth || 0) - 2) * Math.min(window.devicePixelRatio || 1, 2);
+          if (needPx > 0 && raster.bitmap.width < needPx * 0.85) { try { raster.bitmap.close(); } catch (_) {} raster = null; }
+        }
         if (raster) quantityRememberPdfRaster(pdfKey, raster);
       }
       try {
