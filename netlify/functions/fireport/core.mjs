@@ -130,7 +130,7 @@ async function buildReportOnce(projectId, settings, now, opts) {
   // Download every photo at once (one by one was too slow for big projects).
   PHOTO_PX = opts.px;
   const filename0 = `${name.replace(/[^\w]+/g, '_')}_Field_Issues_${new Date(now).toISOString().slice(0, 10)}.pdf`;
-  const pdfKey = `fi-reports/${projectId}/${sha1(JSON.stringify({ v: 2, opts, date, tz, all }))}.pdf`;
+  const pdfKey = `fi-reports/${projectId}/${sha1(JSON.stringify({ v: 3, opts, date, tz, all }))}.pdf`;
   const cachedPdf = await cacheGet(pdfKey);
   if (cachedPdf && cachedPdf.length > 500) return { subject, html, text: textFull, pdf: Buffer.from(cachedPdf).toString('base64'), filename: filename0, counts: vars, cached: true };
   const photoUrls = opts.perIssue ? [...open.flatMap(i => (i.photos || []).slice(0, opts.perIssue)), ...resolvedWeek.flatMap(i => (i.resolution_photos || []).slice(0, opts.perIssue))] : [];
@@ -164,18 +164,20 @@ async function buildReportOnce(projectId, settings, now, opts) {
   const half = (W - 2 * M - 12) / 2;
   const h1 = table(M, 'Aging (open)', aging, half), h2 = table(M + half + 12, 'Open by type', types.length ? types : [['None', 0]], half);
   y -= Math.max(h1, h2) + 16;
-  const section = t => { need(30 + 110); page.drawText(t, { x: M, y, size: 12, font: bold, color: BLUE }); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.7, color: rgb(0.8, 0.84, 0.88) }); y -= 18; };
-  const photoRow = async urls => {
+  const section = t => { page.drawText(t, { x: M, y, size: 12, font: bold, color: BLUE }); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.7, color: rgb(0.8, 0.84, 0.88) }); y -= 18; };
+  const nPhotos = (i, resolved) => Math.min(((resolved ? i.resolution_photos : i.photos) || []).length || 0, opts.perIssue);
+  const photoRow = async (urls, ph) => {
     const list = (urls || []).slice(0, opts.perIssue); if (!list.length) return;
-    const pw = (W - 2 * M - 30) / 3, ph = 105; need(ph + 6); let x = M + 10;
+    const pw = (W - 2 * M - 30) / 3; let x = M + 10;
     for (const u of list) { const img = await fetchJpeg(u); if (!img) continue; try { const e = img.png ? await pdf.embedPng(img.buf) : await pdf.embedJpg(img.buf); const s = Math.min(pw / e.width, ph / e.height); page.drawImage(e, { x: x + (pw - e.width * s) / 2, y: y - ph + (ph - e.height * s) / 2, width: e.width * s, height: e.height * s }); } catch (_) {} x += pw + 5; }
     y -= ph + 6;
   };
-  const issueBlock = async (i, n, resolved) => {
-    const desc = wrap(i.description || 'No description', 10, bold, W - 2 * M - 20);
-    const nPh = Math.min(((resolved ? i.resolution_photos : i.photos) || []).length || 0, opts.perIssue);
-    const fixLines = resolved ? wrap(`Corrective action: ${i.resolution_note || ''}`, 9, font, W - 2 * M - 30).length : 0;
-    need(48 + desc.length * 12 + (resolved ? fixLines * 11 + 28 : 0) + (nPh ? 111 : 0));
+  const descOf = i => wrap(i.description || 'No description', 10, bold, W - 2 * M - 20);
+  const fixOf = i => wrap(`Corrective action: ${i.resolution_note || ''}`, 9, font, W - 2 * M - 30);
+  // Height of one item (header, description, reporter, corrective action, photo row, gap) for a given photo-row height.
+  const blockH = (i, resolved, ph) => 24 + descOf(i).length * 12 + 10 + (resolved ? fixOf(i).length * 11 + 12 : 0) + (nPhotos(i, resolved) ? ph + 6 : 0) + 10 + 2;
+  const issueBlock = async (i, n, resolved, ph) => {
+    const desc = descOf(i);
     const top = y; const bar = resolved ? GREEN : RED;
     let x = M + 10;
     if (n) { page.drawRectangle({ x, y: y - 11, width: 16, height: 12, color: BLUE }); page.drawText(String(n), { x: x + 4, y: y - 9, size: 8, font: bold, color: rgb(1, 1, 1) }); x += 22; }
@@ -186,22 +188,46 @@ async function buildReportOnce(projectId, settings, now, opts) {
     const tw = bold.widthOfTextAtSize(tag, 8) + 12; page.drawRectangle({ x: W - M - tw - 6, y: y - 12, width: tw, height: 13, color: tc }); page.drawText(tag, { x: W - M - tw, y: y - 9, size: 8, font: bold, color: rgb(1, 1, 1) });
     y -= 24; desc.forEach(l => { page.drawText(l, { x: M + 10, y, size: 10, font: bold, color: DARK }); y -= 12; });
     page.drawText(safe(`Reported by ${i.created_by_name || '-'} · ${fmtDate(i.created_at, tz)}`), { x: M + 10, y, size: 8, font, color: GRAY }); y -= 10;
-    if (!resolved) await photoRow(i.photos);
+    if (!resolved) await photoRow(i.photos, ph);
     else {
-      const fix = wrap(`Corrective action: ${i.resolution_note || ''}`, 9, font, W - 2 * M - 30);
-      need(fix.length * 11 + 16); fix.forEach(l => { page.drawText(l, { x: M + 14, y: y - 2, size: 9, font, color: rgb(0.09, 0.4, 0.2) }); y -= 11; });
+      fixOf(i).forEach(l => { page.drawText(l, { x: M + 14, y: y - 2, size: 9, font, color: rgb(0.09, 0.4, 0.2) }); y -= 11; });
       page.drawText(safe(`Closed by ${i.resolved_by_name || '-'}`), { x: M + 14, y: y - 2, size: 8, font, color: GRAY }); y -= 12;
-      await photoRow(i.resolution_photos);
+      await photoRow(i.resolution_photos, ph);
     }
-    if (page === pdf.getPage(pdf.getPageCount() - 1) && top > y) page.drawRectangle({ x: M, y: y + 2, width: 3, height: Math.min(top - y - 2, H), color: bar });
+    if (top > y) page.drawRectangle({ x: M, y: y + 2, width: 3, height: Math.min(top - y - 2, H), color: bar });
     y -= 10;
   };
-  section('Open issues (oldest first)');
-  if (!open.length) { page.drawText('No open issues.', { x: M + 10, y, size: 10, font, color: GRAY }); y -= 16; }
-  for (const [k, i] of open.entries()) await issueBlock(i, k + 1, false);
-  section('Resolved this week');
-  if (!resolvedWeek.length) { page.drawText('No issues resolved this week.', { x: M + 10, y, size: 10, font, color: GRAY }); y -= 16; }
-  for (const i of resolvedWeek) await issueBlock(i, 0, true);
+  // Layout: every item is kept whole on one page, section titles stay with their first item, and the
+  // free space left at the bottom of each page is used to enlarge the photos (and spread the items) so no page ends with a big gap.
+  const PH0 = 105, PH_MAX = 150, BOTTOM = M + 40;
+  const flow = [{ kind: 'section', t: 'Open issues (oldest first)', h: 24 }];
+  if (!open.length) flow.push({ kind: 'text', t: 'No open issues.', h: 16 }); else open.forEach((i, k) => flow.push({ kind: 'issue', i, n: k + 1, resolved: false }));
+  flow.push({ kind: 'section', t: 'Resolved this week', h: 24 });
+  if (!resolvedWeek.length) flow.push({ kind: 'text', t: 'No issues resolved this week.', h: 16 }); else resolvedWeek.forEach(i => flow.push({ kind: 'issue', i, n: 0, resolved: true }));
+  flow.forEach(f => { if (f.kind === 'issue') f.h = blockH(f.i, f.resolved, PH0); });
+  const pages = []; let cur = { items: [], y0: y, free: y - BOTTOM };
+  flow.forEach((f, k) => {
+    const need0 = f.h + (f.kind === 'section' && flow[k + 1] ? flow[k + 1].h : 0);
+    if (cur.items.length && cur.free < need0) { pages.push(cur); cur = { items: [], y0: H - M - 76, free: H - M - 76 - BOTTOM }; }
+    cur.items.push(f); cur.free -= f.h;
+  });
+  pages.push(cur);
+  for (let pi = 0; pi < pages.length; pi++) {
+    const pg = pages[pi]; if (pi > 0) newPage();
+    let add = 0, gap = 0;
+    if (pi < pages.length - 1) {
+      const ph = pg.items.filter(f => f.kind === 'issue' && nPhotos(f.i, f.resolved));
+      let left = pg.free;
+      if (ph.length) { add = Math.min(left / ph.length, PH_MAX - PH0); left -= add * ph.length; }
+      gap = Math.min(Math.max(left, 0) / pg.items.length, 24);
+    }
+    for (const f of pg.items) {
+      if (f.kind === 'section') section(f.t);
+      else if (f.kind === 'text') { page.drawText(f.t, { x: M + 10, y, size: 10, font, color: GRAY }); y -= 16; }
+      else await issueBlock(f.i, f.n, f.resolved, PH0 + add);
+      y -= gap;
+    }
+  }
   pdf.getPages().forEach((p, k, arr) => { const t = safe(`Generated automatically by the Aireko QA/QC System · ${name} · Page ${k + 1} of ${arr.length}`); p.drawText(t, { x: (W - font.widthOfTextAtSize(t, 7)) / 2, y: 14, size: 7, font, color: GRAY }); const c = safe(`${COMPANY[0]} · ${COMPANY[1]}, ${COMPANY[2]} · ${COMPANY[3]} · ${COMPANY[4]}`); p.drawText(c, { x: (W - font.widthOfTextAtSize(c, 7)) / 2, y: 24, size: 7, font, color: GRAY }); wrap(CONFIDENTIAL, 6, font, W - 2 * M).forEach((l, k) => p.drawText(l, { x: M, y: 50 - k * 7, size: 6, font, color: rgb(0.75, 0.78, 0.82) })); });
   if (!opts.perIssue) pdf.getPages().forEach(p => { const t = opts.forEmail ? 'Photos of each item are available in Identus 50 (Field Issues > Export PDF): ' + APP_URL : 'Photos are not included because of their size. See them in Identus 50: ' + APP_URL; p.drawText(t, { x: (W - font.widthOfTextAtSize(t, 7)) / 2, y: 34, size: 7, font, color: GRAY }); });
   const bytes = await pdf.save();
