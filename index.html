@@ -63,7 +63,7 @@
       </div>
 
       <div class="filter-group" style="margin-bottom: 20px;">
-        <input type="text" id="searchInput" placeholder="Search unit..." autocomplete="off" onkeyup="handleSearch()" style="width: 100%; padding: 10px; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 13px; color: #6B7280; background: white;">
+        <input type="search" id="searchInput" name="unit-search-sidebar" placeholder="Search unit..." autocomplete="off" onkeyup="handleSearch()" style="width: 100%; padding: 10px; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 13px; color: #6B7280; background: white;">
       </div>
 
       <div class="filter-group">
@@ -14231,7 +14231,17 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
     el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off'); el.setAttribute('autocapitalize', 'off'); el.setAttribute('spellcheck', 'false');
     el.setAttribute('data-lpignore', 'true'); el.setAttribute('data-1p-ignore', 'true'); el.setAttribute('data-bwignore', 'true'); el.setAttribute('data-form-type', 'other');
     if (!el.name || /mail|user|login|pass/i.test(el.name)) el.setAttribute('name', 'f' + Math.random().toString(36).slice(2, 9));
+    // Search/filter boxes: type=search is never treated as a login "username" field by Chrome.
+    if (el.type !== 'search' && /search|filter/i.test((el.placeholder || '') + ' ' + (el.id || ''))) { try { el.type = 'search'; } catch (_) {} }
   };
+  // Safety net: an e-mail that the browser autofilled (nobody typed it) is removed from search/filter boxes.
+  const isSearch = el => el && el.tagName === 'INPUT' && (el.type === 'search' || /search|filter/i.test((el.placeholder || '') + ' ' + (el.id || '')));
+  const scrub = el => { if (isSearch(el) && !el.dataset.typed && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(el.value || '')) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } };
+  document.addEventListener('keydown', e => { if (e.target && e.target.dataset) e.target.dataset.typed = '1'; }, true);
+  document.addEventListener('paste', e => { if (e.target && e.target.dataset) e.target.dataset.typed = '1'; }, true);
+  document.addEventListener('animationstart', e => scrub(e.target), true);
+  [300, 1200, 3000].forEach(t => setTimeout(() => document.querySelectorAll('input').forEach(scrub), t));
+  document.addEventListener('change', e => scrub(e.target), true);
   document.addEventListener('focusin', e => tame(e.target), true);
   document.querySelectorAll('input').forEach(tame);
 })();
