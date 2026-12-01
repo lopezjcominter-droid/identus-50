@@ -67,7 +67,7 @@
   };
 
   // ---------- Project switcher ----------
-  async function openProjectPicker() {
+  async function openProjectPicker(landing) {
     if (document.getElementById('projectPicker')) return;
     const ov = overlay('projectPicker', `
       <div style="padding:14px 16px;border-bottom:1px solid #E5E7EB;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -78,14 +78,15 @@
       <div id="ppList" style="overflow:auto;padding:6px 8px;"><p style="color:#64748B;padding:10px;">Loading…</p></div>
       <div id="ppFoot" style="padding:10px 16px;border-top:1px solid #E5E7EB;display:flex;gap:8px;justify-content:space-between;align-items:center;font-size:12px;color:#64748B;flex-wrap:wrap;"></div>`);
     let active = -1, tab = 'active';
+    if (landing) { ov.style.background = '#F1F5F9'; ov.querySelector('#ppClose').style.display = 'none'; }
     const onKey = ev => {
       const items = [...ov.querySelectorAll('[data-pid]')];
-      if (ev.key === 'Escape') { close(); return; }
+      if (ev.key === 'Escape') { if (!landing) close(); return; }
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); active = Math.max(0, Math.min(items.length - 1, active + (ev.key === 'ArrowDown' ? 1 : -1))); items.forEach((b, i) => { b.style.boxShadow = i === active ? '0 0 0 2px #1D4ED8' : ''; }); items[active]?.scrollIntoView({ block: 'nearest' }); }
       if (ev.key === 'Enter' && document.activeElement?.id === 'ppSearch' && items[Math.max(0, active)]) { ev.preventDefault(); items[Math.max(0, active)].click(); }
     };
     const close = () => { document.removeEventListener('keydown', onKey); ov.remove(); };
-    ov.querySelector('#ppClose').onclick = close; ov.addEventListener('click', ev => { if (ev.target === ov) close(); });
+    ov.querySelector('#ppClose').onclick = close; ov.addEventListener('click', ev => { if (ev.target === ov && !landing) close(); });
     document.addEventListener('keydown', onKey);
     if (!window.matchMedia('(pointer: coarse)').matches) setTimeout(() => ov.querySelector('#ppSearch')?.focus(), 50);
     const rows = await loadSummary();
@@ -125,11 +126,11 @@
       ov.querySelector('#ppList').innerHTML = shown.length ? shown.map(card).join('') : `<p style="color:#64748B;padding:10px;">${tab === 'active' ? 'No projects found.' : `No ${tab} projects.`}</p>`;
       active = -1;
       ov.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => {
-        const pid = b.dataset.pid; if (pid === PROJECT_ID) { close(); return; }
+        const pid = b.dataset.pid; if (pid === PROJECT_ID && !landing) { close(); return; }
         try { localStorage.setItem('recent_projects', JSON.stringify([pid, ...recent.filter(x => x !== pid)].slice(0, 8))); } catch (_) {}
         ov.querySelectorAll('[data-pid]').forEach(x => { x.disabled = true; x.style.opacity = x === b ? '1' : '.45'; });
         b.insertAdjacentHTML('beforeend', '<span style="font-size:12px;color:#1D4ED8;font-weight:600;flex-shrink:0;">Opening…</span>');
-        selectHeaderProject(pid);
+        if (landing) goProject(pid); else selectHeaderProject(pid);
       });
       ov.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const r = rows.find(x => x.id === b.dataset.menu); close(); openProjectDetails(r); });
     };
@@ -430,6 +431,17 @@
     ov.querySelectorAll('[data-open]').forEach(tr => tr.onclick = () => { const pid = tr.dataset.open; ov.remove(); if (pid !== PROJECT_ID) selectHeaderProject(pid); });
   }
 
+  const goProject = pid => { const url = new URL(location.href); url.searchParams.set('project', pid); location.href = url.toString(); };
+  // Same link for everyone: with no ?project= the user first lands on the project list, which only shows
+  // the projects they can access (admins see all). One accessible project opens directly.
+  async function runLandingPicker() {
+    const rows = (await loadSummary()).filter(r => !deleted(r) && !archived(r));
+    if (rows.length === 1) { goProject(rows[0].id); return new Promise(() => {}); }
+    if (!rows.length) return;
+    await openProjectPicker(true);
+    return new Promise(() => {});
+  }
+  window.runLandingPicker = runLandingPicker;
   window.openProjectPicker = openProjectPicker;
   window.openProjectDetails = openProjectDetails;
   window.openPortfolio = openPortfolio;

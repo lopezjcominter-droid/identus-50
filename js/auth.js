@@ -90,6 +90,10 @@
         let msg = '';
         const { data: { session } } = await sbClient.auth.getSession();
         if (!session) await showLogin(msg);
+        if (!LOCAL_PROJECT_MODE && location.protocol !== 'file:' && typeof VALID_PROJECT_QUERY_ID !== 'undefined' && !VALID_PROJECT_QUERY_ID) {
+          for (let k = 0; k < 40 && typeof window.runLandingPicker !== 'function'; k++) await new Promise(r => setTimeout(r, 100));
+          if (typeof window.runLandingPicker === 'function') await window.runLandingPicker();
+        }
         const p = await loadProfile();
         if (p && p.role) {
           window.userRole = normalizeRole(p.role);
