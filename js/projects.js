@@ -109,7 +109,7 @@
       ov.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; drawTabs(); draw(ov.querySelector('#ppSearch').value.trim().toLowerCase()); });
     };
     const card = r => {
-      const current = r.id === PROJECT_ID; const pct = Number(r.progress || 0); const hasStats = r.units != null; const empty = hasStats && !Number(r.units);
+      const current = r.id === PROJECT_ID && !landing; const pct = Number(r.progress || 0); const hasStats = r.units != null; const empty = hasStats && !Number(r.units);
       const logo = logoUrl(r.logo_path);
       const initials = String(r.name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
       const meta = [r.client && `Client: ${e(r.client)}`, r.contractor && `GC: ${e(r.contractor)}`, r.permit_number && `Permit ${e(r.permit_number)}`].filter(Boolean).join(' · ');
