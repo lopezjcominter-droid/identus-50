@@ -70,7 +70,7 @@
       </div>
 
       <div class="filter-group" style="margin-bottom: 20px;">
-        <input type="search" id="searchInput" name="unit-search-sidebar" placeholder="Search unit..." autocomplete="off" onkeyup="handleSearch()" style="width: 100%; padding: 10px; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 13px; color: #6B7280; background: white;">
+        <input type="search" id="searchInput" name="unit-search-sidebar" placeholder="Search unit..." autocomplete="off" autocapitalize="none" spellcheck="false" data-form-type="other" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" onkeyup="handleSearch()" style="width: 100%; padding: 10px; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 13px; color: #6B7280; background: white;">
       </div>
 
       <div class="filter-group">
@@ -14254,5 +14254,6 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
   document.querySelectorAll('input').forEach(tame);
 })();
 </script>
+<script>window.addEventListener('load',()=>setTimeout(()=>{const i=document.getElementById('searchInput');if(i&&i.value&&document.activeElement!==i){i.value='';try{handleSearch()}catch(_){}}},1500));</script>
 </body>
 </html>
