@@ -14254,6 +14254,17 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
   document.querySelectorAll('input').forEach(tame);
 })();
 </script>
-<script>window.addEventListener('load',()=>setTimeout(()=>{const i=document.getElementById('searchInput');if(i&&i.value&&document.activeElement!==i){i.value='';try{handleSearch()}catch(_){}}},1500));</script>
+<script>
+(function(){
+  const isSearch=el=>el&&el.tagName==='INPUT'&&(el.type==='search'||/search|filter/i.test((el.id||'')+' '+(el.placeholder||'')));
+  const harden=el=>{if(!isSearch(el)||el.dataset.noAf)return;el.dataset.noAf='1';el.setAttribute('autocomplete','off');el.setAttribute('autocapitalize','none');el.setAttribute('spellcheck','false');el.setAttribute('data-lpignore','true');el.setAttribute('data-1p-ignore','true');el.setAttribute('data-bwignore','true');el.setAttribute('data-form-type','other');if(!/^(search|text)$/.test(el.type)&&el.type!=='search')el.type='search';};
+  const scan=root=>(root.querySelectorAll?root.querySelectorAll('input'):[]).forEach(harden);
+  const clearAuto=()=>document.querySelectorAll('input').forEach(el=>{if(isSearch(el)&&el.value&&document.activeElement!==el&&!el.dataset.userTyped){el.value='';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('keyup',{bubbles:true}));}});
+  document.addEventListener('input',ev=>{if(ev.isTrusted&&isSearch(ev.target))ev.target.dataset.userTyped='1';},true);
+  const start=()=>{scan(document);new MutationObserver(m=>m.forEach(r=>r.addedNodes.forEach(n=>{if(n.nodeType===1){harden(n);scan(n);}}))).observe(document.body,{childList:true,subtree:true});};
+  if(document.body)start();else document.addEventListener('DOMContentLoaded',start);
+  window.addEventListener('load',()=>{setTimeout(clearAuto,1200);setTimeout(clearAuto,3500);});
+})();
+</script>
 </body>
 </html>
