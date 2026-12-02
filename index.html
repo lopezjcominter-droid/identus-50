@@ -28,11 +28,18 @@
       if (q.get('local') === '1' || location.protocol === 'file:') return;
       document.documentElement.classList.add('proj-loading');
       setTimeout(function () { document.documentElement.classList.remove('proj-loading'); }, 20000);
+      // Plain link (no ?project=): cover the page so the default project never flashes before the project list.
+      if (!q.get('project') && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+        document.documentElement.classList.add('landing');
+        setTimeout(function () { document.documentElement.classList.remove('landing'); }, 20000);
+      }
     })();
   </script>
   <style>
     html.proj-loading #appContent, html.proj-loading .sidebar .filter-group ~ .filter-group { visibility: hidden; }
     html.proj-loading body::after { content: 'Loading project…'; position: fixed; top: 45%; left: 58%; transform: translateX(-50%); font: 600 15px system-ui, sans-serif; color: #64748B; }
+  html.landing::before { content: ''; position: fixed; inset: 0; background: #F1F5F9; z-index: 100070; }
+  html.landing body::after { display: none; }
   b.ckt{color:#1D4ED8;font-weight:700;}
 </style>
   <link rel="stylesheet" href="css/app.css">

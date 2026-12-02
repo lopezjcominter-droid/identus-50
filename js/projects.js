@@ -78,7 +78,14 @@
       <div id="ppList" style="overflow:auto;padding:6px 8px;"><p style="color:#64748B;padding:10px;">Loading…</p></div>
       <div id="ppFoot" style="padding:10px 16px;border-top:1px solid #E5E7EB;display:flex;gap:8px;justify-content:space-between;align-items:center;font-size:12px;color:#64748B;flex-wrap:wrap;"></div>`);
     let active = -1, tab = 'active';
-    if (landing) { ov.style.background = '#F1F5F9'; ov.querySelector('#ppClose').style.display = 'none'; }
+    if (landing) {
+      const who = (window.authSessionUser && window.authSessionUser.email) || '';
+      ov.style.cssText += 'background:#F1F5F9;flex-direction:column;align-items:center;justify-content:center;padding:24px 12px;gap:18px;';
+      ov.querySelector('#ppClose').style.display = 'none';
+      ov.firstElementChild.style.cssText += 'max-height:72vh;box-shadow:0 10px 30px rgba(15,23,42,.10);border:1px solid #E2E8F0;';
+      ov.firstElementChild.querySelector('b').textContent = 'Your projects';
+      ov.insertAdjacentHTML('afterbegin', `<div style="text-align:center;"><img src="assets/aeg-logo.png" alt="Aireko Energy Group" style="height:44px;width:auto;"><div style="font-size:24px;font-weight:700;color:#0F172A;margin-top:10px;">Select a project</div><div style="font-size:13px;color:#64748B;margin-top:2px;">${who ? 'Signed in as ' + e(who) : 'Choose where you want to work'}</div></div>`);
+    }
     const onKey = ev => {
       const items = [...ov.querySelectorAll('[data-pid]')];
       if (ev.key === 'Escape') { if (!landing) close(); return; }
@@ -135,6 +142,7 @@
       ov.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const r = rows.find(x => x.id === b.dataset.menu); close(); openProjectDetails(r); });
     };
     drawTabs(); draw('');
+    if (landing) { ov.insertAdjacentHTML('beforeend', '<button type="button" id="ppSignOut" style="border:none;background:none;color:#64748B;font-size:13px;cursor:pointer;text-decoration:underline;">Sign out</button>'); ov.querySelector('#ppSignOut').onclick = async () => { try { await client().auth.signOut(); } catch (_) {} location.reload(); }; }
     ov.querySelector('#ppFoot').innerHTML = `<span>${rows.length} project${rows.length === 1 ? '' : 's'}</span><span style="display:flex;gap:8px;">${isAdmin() && !isLocal() ? '<button type="button" id="ppPortfolio" style="padding:7px 12px;border:1px solid #CBD5E1;background:#fff;color:#0F172A;border-radius:6px;cursor:pointer;font-weight:600;">📊 Portfolio</button>' : ''}${isAdmin() ? '<button type="button" id="ppNew" style="padding:7px 12px;border:none;background:#1D4ED8;color:#fff;border-radius:6px;cursor:pointer;font-weight:600;">＋ New project</button>' : ''}</span>`;
     if (ov.querySelector('#ppNew')) ov.querySelector('#ppNew').onclick = () => { close(); createNewProject(rows); };
     if (ov.querySelector('#ppPortfolio')) ov.querySelector('#ppPortfolio').onclick = () => { close(); openPortfolio(rows); };

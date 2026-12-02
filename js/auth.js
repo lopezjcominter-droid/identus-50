@@ -92,7 +92,8 @@
         if (!session) await showLogin(msg);
         if (!LOCAL_PROJECT_MODE && location.protocol !== 'file:' && typeof VALID_PROJECT_QUERY_ID !== 'undefined' && !VALID_PROJECT_QUERY_ID) {
           for (let k = 0; k < 40 && typeof window.runLandingPicker !== 'function'; k++) await new Promise(r => setTimeout(r, 100));
-          if (typeof window.runLandingPicker === 'function') await window.runLandingPicker();
+          try { if (typeof window.runLandingPicker === 'function') await window.runLandingPicker(); } catch (_) {}
+          document.documentElement.classList.remove('landing');
         }
         const p = await loadProfile();
         if (p && p.role) {
