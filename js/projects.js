@@ -80,11 +80,17 @@
     let active = -1, tab = 'active';
     if (landing) {
       const who = (window.authSessionUser && window.authSessionUser.email) || '';
-      ov.style.cssText += 'background:#F1F5F9;flex-direction:column;align-items:center;justify-content:center;padding:24px 12px;gap:18px;';
+      ov.style.cssText += 'background:radial-gradient(900px 420px at 50% -8%,rgba(0,114,188,.14) 0%,rgba(0,114,188,0) 70%),linear-gradient(180deg,#F8FAFC 0%,#E8EEF5 100%);flex-direction:column;align-items:center;justify-content:center;padding:24px 12px;gap:22px;';
       ov.querySelector('#ppClose').style.display = 'none';
-      ov.firstElementChild.style.cssText += 'max-height:72vh;box-shadow:0 10px 30px rgba(15,23,42,.10);border:1px solid #E2E8F0;';
+      ov.firstElementChild.style.cssText += 'max-height:70vh;border-radius:18px;border:1px solid #E2E8F0;box-shadow:0 1px 2px rgba(15,23,42,.04),0 24px 60px rgba(15,23,42,.12);overflow:hidden;';
       ov.firstElementChild.querySelector('b').textContent = 'Your projects';
-      ov.insertAdjacentHTML('afterbegin', `<div style="text-align:center;"><img src="assets/aeg-logo.png" alt="Aireko Energy Group" style="height:44px;width:auto;"><div style="font-size:24px;font-weight:700;color:#0F172A;margin-top:10px;">Select a project</div><div style="font-size:13px;color:#64748B;margin-top:2px;">${who ? 'Signed in as ' + e(who) : 'Choose where you want to work'}</div></div>`);
+      ov.insertAdjacentHTML('afterbegin', `<style>#projectPicker [data-pid]{transition:background .15s,border-color .15s,transform .15s;} #projectPicker #ppSearch:focus{outline:none;border-color:#0072BC !important;box-shadow:0 0 0 3px rgba(0,114,188,.18);} #projectPicker [data-pid]:hover{background:#F8FAFF !important;border-color:#BFD3FF !important;transform:translateY(-1px);}</style>
+        <div style="text-align:center;color:#0F172A;">
+          <img src="assets/aeg-logo-crop.png" alt="Aireko Energy Group" style="height:72px;width:auto;display:block;margin:0 auto;">
+          <div style="width:44px;height:3px;background:#0072BC;border-radius:2px;margin:18px auto 0;"></div>
+          <div style="font-size:28px;font-weight:700;margin-top:16px;letter-spacing:-.01em;">Select a project</div>
+          <div style="font-size:13px;color:#64748B;margin-top:4px;">${who ? 'Signed in as ' + e(who) : 'Choose where you want to work'}</div>
+        </div>`);
     }
     const onKey = ev => {
       const items = [...ov.querySelectorAll('[data-pid]')];
