@@ -2493,7 +2493,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (buildings.includes(previousBuilding)) buildingSelect.value = previousBuilding;
       renderSetupDrawingModelFloors();
       quantityRenderExtraSystems();
-      list.innerHTML = types.length ? types.map(type => {
+      list.innerHTML = (types.length ? '<div id="setupTakeoffApproval">' + quantityApprovalBar() + '</div>' : '') + (types.length ? types.map(type => {
         const model = templates[type];
         const assignedUnits = quantityModelAssignedUnits(type);
         const assigned = assignedUnits.length;
@@ -2506,7 +2506,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const updateHistoryCount = Array.isArray(store.templateUpdateHistory?.[type]) ? store.templateUpdateHistory[type].length : 0;
         const undoButton = updateHistoryCount ? `<button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick='quantityUndoTemplateUpdate(${JSON.stringify(type)})'>Undo</button>` : '';
         return `<div style="display:flex;flex-direction:column;gap:2px;"><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(460px,44%);align-items:center;gap:14px;padding:9px 11px;border:1px solid #E2E8F0;border-radius:7px;background:#F8FAFC;font-size:12px;"><div style="display:grid;grid-template-columns:72px minmax(0,1fr) 145px 100px 58px;align-items:center;gap:8px;min-width:0;line-height:1.3;"><strong style="color:#1E3A8A;min-width:0;white-space:normal;overflow-wrap:anywhere;">${officialFinalEscape(type)}</strong><span style="min-width:0;white-space:normal;overflow-wrap:anywhere;">${officialFinalEscape(model.name || 'Drawing')}</span><span style="min-width:0;color:#64748B;white-space:normal;overflow-wrap:anywhere;">Rev ${model.version || 1} · ${assigned} assigned${historyCount ? ` · ${historyCount} previous` : ''}</span>${scope ? `<span style="display:block;min-width:0;max-width:100px;font-size:10px;color:#64748B;line-height:1.25;white-space:normal;overflow-wrap:anywhere;">${officialFinalEscape(scope)}${assignedUnits.length > 3 ? '…' : ''}</span>` : '<span></span>'}<span style="color:#15803D;font-weight:600;white-space:normal;overflow-wrap:anywhere;">Active</span><div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px;">${quantitySetupSystems().map(sys => { const d = quantityModelSystemDrawing(model, sys); const rev = d ? (sys === 'Rough-In' ? (model.version || 1) : (d.version || 1)) : 0; const ownList = sys !== 'Rough-In' && Array.isArray(model.systemDrawings?.[sys]?.checklist) && model.systemDrawings[sys].checklist.length; const state = d ? 'done' : ownList ? 'checklist' : 'none'; const border = state === 'done' ? '#86EFAC' : state === 'checklist' ? '#FCD34D' : '#E2E8F0'; const bg = state === 'done' ? '#F0FDF4' : state === 'checklist' ? '#FFFBEB' : '#fff'; const fg = state === 'done' ? '#166534' : state === 'checklist' ? '#92400E' : '#94A3B8'; const label = state === 'done' ? `Rev ${rev} ✓` : state === 'checklist' ? 'checklist ✓ · no drawing' : '—'; return `<button type="button" onclick='quantityOpenChecklistTemplate(${JSON.stringify(type)},${JSON.stringify(sys)})' title="${state === 'checklist' ? 'Checklist saved; upload the drawing to finish' : 'Open the ' + officialFinalEscape(sys) + ' checklist'}" style="font-size:10px;padding:2px 7px;border-radius:999px;cursor:pointer;border:1px solid ${border};background:${bg};color:${fg};">${officialFinalEscape(sys)} ${label}</button>`; }).join('')}</div></div><div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;min-width:0;"><button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick='quantityOpenModelAssignments(${JSON.stringify(type)})'>Assigned units</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick='quantityPreviewDrawing(${JSON.stringify(type)},quantityStore().templates[${JSON.stringify(type)}])'>View</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick='quantityCopyTemplate(${JSON.stringify(type)})'>Copy</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick='quantityOpenTemplateRfi(${JSON.stringify(type)})'>RFI / Update</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick='quantityOpenChecklistTemplate(${JSON.stringify(type)})'>Checklist / RFI</button>${undoButton}<button type="button" class="btn btn-danger" style="font-size:11px;padding:4px 8px;" onclick='quantityDeleteTemplate(${JSON.stringify(type)})'>Remove</button></div></div>${quantityModelSystemsRow(type, model)}</div>`;
-      }).join('') : '<div style="font-size:12px;color:#94A3B8;padding:6px 0;">No drawing models saved yet.</div>';
+      }).join('') : '<div style="font-size:12px;color:#94A3B8;padding:6px 0;">No drawing models saved yet.</div>');
     }
     function quantityOpenTemplateRfi(type) {
       if (!quantityIsAdmin()) return;
@@ -2725,6 +2725,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       excelBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;color:#475569;';
       excelBar.innerHTML = `<label class="btn btn-primary" style="font-size:11px;padding:5px 9px;cursor:pointer;">⬆ Upload Excel (all systems)<input type="file" accept=".xlsx" style="display:none" onchange="quantityImportAllChecklistsExcel(this)"></label><label class="btn btn-secondary" style="font-size:11px;padding:5px 9px;cursor:pointer;">⬆ Upload Excel (${officialFinalEscape(tplSystem)})<input type="file" accept=".xlsx" style="display:none" onchange="quantityImportChecklistExcel(this)"></label><button type="button" class="btn btn-secondary" style="font-size:11px;padding:5px 9px;" onclick="quantityExportChecklistsExcel()">⬇ Excel template (all checklists)</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:5px 9px;" onclick="quantityAiCountCheck()">🎯 AI count check</button><span>Quantity 0 or empty is not added. Systems that are off for this model are skipped.</span>`;
       content.prepend(excelBar);
+      const apprBar = document.createElement('div'); apprBar.id = 'quantityApprovalStatus'; apprBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;padding:6px 10px;border:1px solid #E2E8F0;border-radius:8px;background:#F8FAFC;font-size:12px;'; content.prepend(apprBar); setTimeout(quantityRefreshApprovalUi, 0);
       const aiHost = document.createElement('div'); aiHost.id = 'quantityAiReview'; aiHost.style.cssText = 'margin-bottom:10px;'; excelBar.after(aiHost); const tagHost = document.createElement('div'); tagHost.id = 'quantityAiTags'; excelBar.after(tagHost); const legendHost = document.createElement('div'); legendHost.id = 'quantityAiLegend'; legendHost.style.cssText = 'margin-bottom:8px;'; excelBar.after(legendHost); quantityAiLegendRefresh(); quantityAiReview = null; quantityAiTags = null; quantityAiLastTotals = null; quantityPlan = null;
       modal.style.display = 'flex';
       quantityPlanMount(quantityModelSystemDrawing(template, tplSystem));
@@ -2917,6 +2918,53 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (found.length) template.aiCorrections = [...(Array.isArray(template.aiCorrections) ? template.aiCorrections : []), ...found].slice(-60);
       quantityAiReview = null;
     }
+    // ---- Human sign-off per model -------------------------------------
+    // The project takeoff can only be downloaded when every model with assigned
+    // units has been reviewed and approved by a person. Any later change to a
+    // model checklist cancels its approval.
+    function quantityModelHash(template) { try { return JSON.stringify(QUANTITY_SYSTEMS.map(sys => (quantityModelSystemChecklist(template, sys) || []).map(l => [String(l.description || '').trim(), Number(l.takeoff) || 0]))); } catch (_) { return ''; } }
+    function quantityModelReview(type) {
+      const t = quantityStore().templates?.[type]; const r = t?.review; if (!r) return { ok: false, stale: false };
+      return r.hash === quantityModelHash(t) ? { ok: true, by: r.by, at: r.at } : { ok: false, stale: true, by: r.by, at: r.at };
+    }
+    function quantityProjectApproval() {
+      const store = quantityStore(); const models = Object.keys(store.templates || {}).filter(t => quantityModelAssignedUnits(t).length).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const pending = models.filter(t => !quantityModelReview(t).ok); return { models, pending, approved: models.length - pending.length };
+    }
+    function quantityApprovalBar() {
+      const p = quantityProjectApproval(); if (!p.models.length) return '';
+      const done = !p.pending.length;
+      return `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 11px;border:1px solid ${done ? '#86EFAC' : '#FCD34D'};border-radius:7px;background:${done ? '#F0FDF4' : '#FFFBEB'};font-size:12px;"><strong>Project takeoff · ${p.approved} of ${p.models.length} models reviewed &amp; approved</strong>${done ? '' : `<span style="color:#92400E;">Pending: ${officialFinalEscape(p.pending.slice(0, 12).join(', '))}${p.pending.length > 12 ? '…' : ''}</span>`}<button type="button" class="btn ${done ? 'btn-primary' : 'btn-secondary'}" style="font-size:11px;padding:4px 9px;margin-left:auto;" onclick="quantityExportProjectTakeoff()">⬇ Download project takeoff</button></div>`;
+    }
+    function quantityRefreshApprovalUi() {
+      const bar = document.getElementById('setupTakeoffApproval'); if (bar) bar.innerHTML = quantityApprovalBar();
+      const type = quantityChecklistTemplateType; const host = document.getElementById('quantityApprovalStatus'); if (!host || !type) return;
+      const r = quantityModelReview(type);
+      host.innerHTML = r.ok ? `<span style="color:#166534;">✅ Reviewed &amp; approved by ${officialFinalEscape(r.by || '—')} · ${officialFinalEscape(new Date(r.at).toLocaleDateString())}</span><button type="button" class="btn btn-secondary" style="font-size:11px;padding:3px 8px;" onclick="quantityRevokeModel()">Remove approval</button>` : `<span style="color:#92400E;">${r.stale ? '⚠️ Changed after the approval of ' + officialFinalEscape(new Date(r.at).toLocaleDateString()) + ' — review again.' : 'Not reviewed yet.'}</span><button type="button" class="btn btn-primary" style="font-size:11px;padding:3px 9px;" onclick="quantityApproveModel()">✔ Reviewed &amp; approved</button>`;
+    }
+    async function quantityApproveModel() {
+      const type = quantityChecklistTemplateType; if (!quantityIsAdmin() || !type) return;
+      const store = quantityStore(); const template = store.templates?.[type]; if (!template) return;
+      const sys = quantityChecklistTemplateSystem; const saved = (quantityModelSystemChecklist(template, sys) || []).map(l => [String(l.description || '').trim(), Number(l.takeoff) || 0]);
+      const shown = quantityAiChecklistRows().map(l => [String(l.desc || '').trim(), Number(l.input?.value) || 0]).filter(l => l[0]);
+      if (JSON.stringify(saved) !== JSON.stringify(shown)) { quantitySuccessToast('❌ Save the checklist first, then approve it.'); return; }
+      if (quantityAiReview && !quantityAiReview.verified) { quantitySuccessToast('❌ Verify the AI count on the plan first.'); return; }
+      const name = String(window.userName || '').trim() || 'Reviewer';
+      if (!confirm(`${type}: confirm that you reviewed the takeoff of this model (all systems) and approve it?\n\nIt will be recorded with your name and today's date.`)) return;
+      template.review = { by: name, at: new Date().toISOString(), hash: quantityModelHash(template) };
+      quantitySave(store); const ok = await quantityFlushRemoteSave(); if (!ok) return;
+      quantityRefreshApprovalUi(); renderSetupDrawingModels(); quantitySuccessToast(`✅ ${type} approved`);
+    }
+    async function quantityRevokeModel() {
+      const type = quantityChecklistTemplateType; if (!quantityIsAdmin() || !type) return; const store = quantityStore(); const t = store.templates?.[type]; if (!t) return;
+      delete t.review; quantitySave(store); await quantityFlushRemoteSave(); quantityRefreshApprovalUi(); renderSetupDrawingModels();
+    }
+    async function quantityExportProjectTakeoff() {
+      const p = quantityProjectApproval();
+      if (!p.models.length) { alert('There are no models with assigned units yet.'); return; }
+      if (p.pending.length) { alert(`The project takeoff can only be downloaded when every model has been reviewed and approved by a person.\n\nPending (${p.pending.length}): ${p.pending.join(', ')}\n\nOpen each model > Checklist > "Reviewed & approved".`); return; }
+      await quantityExportChecklistsExcel({ final: true });
+    }
     // ---- Plan pane: the model drawing next to the checklist -------------
     // Zoom/pan plan with the AI markers on it. Tap a marker to take it out
     // (or back in), pick "Add" to place a missed one. The marker totals feed
@@ -3098,7 +3146,8 @@ Object.assign(APP_TRANSLATIONS.en, {
     // Standard checklist workbook (logo, one sheet per system, Models summary).
     // It doubles as the blank template and as "export all checklists": the
     // quantities are the ones currently saved for every model.
-    async function quantityExportChecklistsExcel() {
+    async function quantityExportChecklistsExcel(opts) {
+      const finalRun = !!(opts && opts.final);
       let button; try { button = document.activeElement; if (button && button.tagName === 'BUTTON') { button.disabled = true; } } catch (_) {}
       try {
         const E = await quantityLoadExcelJs(); const store = quantityStore(); const projectName = getProjectName();
@@ -3205,9 +3254,15 @@ Object.assign(APP_TRANSLATIONS.en, {
         // Sign-off block on the Instructions sheet.
         r += 1; ins.getCell(r, 2).value = 'Sign-off'; ins.getCell(r, 2).font = { bold: true, size: 12, color: { argb: NAVY } }; r++;
         ['Prepared by:  ______________________    Date:  ____________', 'Reviewed / approved by:  ______________________    Date:  ____________'].forEach(text => { ins.getCell(r, 2).value = text; ins.getRow(r).height = 28; r++; });
+        if (finalRun) {
+          const rv = wb.addWorksheet('Approval log', { views: [{ showGridLines: false }] }); rv.properties.tabColor = { argb: 'FF15803D' }; rv.columns = [{ width: 18 }, { width: 28 }, { width: 16 }];
+          rv.getCell('A1').value = `${projectName} · Takeoff reviewed & approved by a person, model by model`; rv.getCell('A1').font = { bold: true, size: 13, color: { argb: NAVY } };
+          const hd = rv.getRow(3); hd.values = ['Model', 'Reviewed & approved by', 'Date']; hd.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(NAVY); c.border = border; });
+          quantityProjectApproval().models.forEach((t, i) => { const r = quantityModelReview(t); const row = rv.getRow(4 + i); row.values = [t, r.by || '', r.at ? new Date(r.at).toLocaleDateString() : '']; row.eachCell({ includeEmpty: true }, c => { c.border = border; }); });
+        }
         const buffer = await wb.xlsx.writeBuffer();
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-        a.download = `${projectName.replace(/[^\w.-]+/g, '-')}_QC_Checklists_Standard.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        a.download = `${projectName.replace(/[^\w.-]+/g, '-')}_${finalRun ? 'Project_Takeoff_APPROVED' : 'QC_Checklists_Standard'}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       } catch (error) { console.error(error); alert('Could not build the Excel file: ' + (error.message || error)); }
       finally { try { if (button) button.disabled = false; } catch (_) {} }
     }
