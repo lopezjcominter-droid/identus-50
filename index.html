@@ -2940,7 +2940,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const bar = document.getElementById('setupTakeoffApproval'); if (bar) bar.innerHTML = quantityApprovalBar();
       const type = quantityChecklistTemplateType; const host = document.getElementById('quantityApprovalStatus'); if (!host || !type) return;
       const r = quantityModelReview(type);
-      host.innerHTML = r.ok ? `<span style="color:#166534;">✅ Reviewed &amp; approved by ${officialFinalEscape(r.by || '—')} · ${officialFinalEscape(new Date(r.at).toLocaleDateString())}</span><button type="button" class="btn btn-secondary" style="font-size:11px;padding:3px 8px;" onclick="quantityRevokeModel()">Remove approval</button>` : `<span style="color:#92400E;">${r.stale ? '⚠️ Changed after the approval of ' + officialFinalEscape(new Date(r.at).toLocaleDateString()) + ' — review again.' : 'Not reviewed yet.'}</span><button type="button" class="btn btn-primary" style="font-size:11px;padding:3px 9px;" onclick="quantityApproveModel()">✔ Reviewed &amp; approved</button>`;
+      host.innerHTML = r.ok ? `<span style="color:#166534;">✅ Reviewed &amp; approved · ${officialFinalEscape(new Date(r.at).toLocaleDateString())}</span><button type="button" class="btn btn-secondary" style="font-size:11px;padding:3px 8px;" onclick="quantityRevokeModel()">Remove approval</button>` : `<span style="color:#92400E;">${r.stale ? '⚠️ Changed after the approval of ' + officialFinalEscape(new Date(r.at).toLocaleDateString()) + ' — review again.' : 'Not reviewed yet.'}</span><button type="button" class="btn btn-primary" style="font-size:11px;padding:3px 9px;" onclick="quantityApproveModel()">✔ Reviewed &amp; approved</button>`;
     }
     async function quantityApproveModel() {
       const type = quantityChecklistTemplateType; if (!quantityIsAdmin() || !type) return;
@@ -2949,9 +2949,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const shown = quantityAiChecklistRows().map(l => [String(l.desc || '').trim(), Number(l.input?.value) || 0]).filter(l => l[0]);
       if (JSON.stringify(saved) !== JSON.stringify(shown)) { quantitySuccessToast('❌ Save the checklist first, then approve it.'); return; }
       if (quantityAiReview && !quantityAiReview.verified) { quantitySuccessToast('❌ Verify the AI count on the plan first.'); return; }
-      const name = String(window.userName || '').trim() || 'Reviewer';
-      if (!confirm(`${type}: confirm that you reviewed the takeoff of this model (all systems) and approve it?\n\nIt will be recorded with your name and today's date.`)) return;
-      template.review = { by: name, at: new Date().toISOString(), hash: quantityModelHash(template) };
+      template.review = { at: new Date().toISOString(), hash: quantityModelHash(template) };
       quantitySave(store); const ok = await quantityFlushRemoteSave(); if (!ok) return;
       quantityRefreshApprovalUi(); renderSetupDrawingModels(); quantitySuccessToast(`✅ ${type} approved`);
     }
@@ -3255,10 +3253,10 @@ Object.assign(APP_TRANSLATIONS.en, {
         r += 1; ins.getCell(r, 2).value = 'Sign-off'; ins.getCell(r, 2).font = { bold: true, size: 12, color: { argb: NAVY } }; r++;
         ['Prepared by:  ______________________    Date:  ____________', 'Reviewed / approved by:  ______________________    Date:  ____________'].forEach(text => { ins.getCell(r, 2).value = text; ins.getRow(r).height = 28; r++; });
         if (finalRun) {
-          const rv = wb.addWorksheet('Approval log', { views: [{ showGridLines: false }] }); rv.properties.tabColor = { argb: 'FF15803D' }; rv.columns = [{ width: 18 }, { width: 28 }, { width: 16 }];
-          rv.getCell('A1').value = `${projectName} · Takeoff reviewed & approved by a person, model by model`; rv.getCell('A1').font = { bold: true, size: 13, color: { argb: NAVY } };
-          const hd = rv.getRow(3); hd.values = ['Model', 'Reviewed & approved by', 'Date']; hd.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(NAVY); c.border = border; });
-          quantityProjectApproval().models.forEach((t, i) => { const r = quantityModelReview(t); const row = rv.getRow(4 + i); row.values = [t, r.by || '', r.at ? new Date(r.at).toLocaleDateString() : '']; row.eachCell({ includeEmpty: true }, c => { c.border = border; }); });
+          const rv = wb.addWorksheet('Approval log', { views: [{ showGridLines: false }] }); rv.properties.tabColor = { argb: 'FF15803D' }; rv.columns = [{ width: 18 }, { width: 22 }];
+          rv.getCell('A1').value = `${projectName} · Takeoff reviewed & approved, model by model`; rv.getCell('A1').font = { bold: true, size: 13, color: { argb: NAVY } };
+          const hd = rv.getRow(3); hd.values = ['Model', 'Reviewed & approved']; hd.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(NAVY); c.border = border; });
+          quantityProjectApproval().models.forEach((t, i) => { const r = quantityModelReview(t); const row = rv.getRow(4 + i); row.values = [t, r.at ? new Date(r.at).toLocaleDateString() : '']; row.eachCell({ includeEmpty: true }, c => { c.border = border; }); });
         }
         const buffer = await wb.xlsx.writeBuffer();
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
