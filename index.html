@@ -911,7 +911,9 @@
         <div id="setupBuildingsSection">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
             <label style="font-size:13px;font-weight:600;">Buildings & Special Units</label>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" onclick="setupExportUnitsExcel()" style="font-size:12px;padding:4px 10px;background:#fff;color:#15803D;border:1px solid #15803D;border-radius:6px;cursor:pointer;">⬇ Excel template</button>
+              <label style="font-size:12px;padding:4px 10px;background:#15803D;color:white;border-radius:6px;cursor:pointer;">⬆ Upload Excel<input type="file" accept=".xlsx" style="display:none" onchange="setupImportUnitsExcel(this)"></label>
               <button onclick="addSetupBuilding({type:'special'})" style="font-size:12px;padding:4px 10px;background:#D97706;color:white;border:none;border-radius:6px;cursor:pointer;">+ Special Unit</button>
               <button onclick="addSetupBuilding()" style="font-size:12px;padding:4px 10px;background:#1E40AF;color:white;border:none;border-radius:6px;cursor:pointer;">+ Building</button>
             </div>
@@ -8662,7 +8664,7 @@ animateModalClose('projectSetupModal', () => { document.getElementById('projectS
         <label style="font-size:10px;color:#64748B;">Unit model<input class="setup-floor-model" type="text" placeholder="A1 / B1" value="${setupFloorValue(cfg.model)}" style="width:100%;padding:5px;border:1px solid #CBD5E1;border-radius:5px;"></label><label style="font-size:10px;color:#64748B;display:flex;align-items:center;gap:3px;white-space:nowrap;"><input class="setup-floor-underground" type="checkbox" ${cfg.underground !== false && (cfg.underground === true || Number(cfg.floor || i + 1) === 1) ? "checked" : ""}> Underground</label>
         <label style="grid-column:1/-1;font-size:10px;color:#64748B;">Exact unit numbers (optional — when the plan skips numbers). Ranges, commas or one per line; a model after the number is kept: <i>100 LW-A1, 101, 103-107, 110</i>
           <textarea class="setup-floor-list" rows="1" placeholder="Leave empty to number automatically" style="width:100%;padding:5px;border:1px solid #CBD5E1;border-radius:5px;font-size:12px;resize:vertical;">${String(cfg.unitList || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</textarea></label>
-        <div style="grid-column:1/-1;margin-top:-2px;"><button type="button" onclick="setupImportUnitsFromPlan(this)" style="padding:4px 9px;border:1px solid #2563EB;color:#2563EB;background:#fff;border-radius:5px;font-size:11px;cursor:pointer;">📄 Import units from floor plan (PDF)</button> <span style="font-size:10px;color:#94A3B8;">Then use "Copy from" to repeat this floor on typical floors.</span></div>
+        <div style="grid-column:1/-1;margin-top:-2px;"><button type="button" onclick="setupImportUnitsFromPlan(this)" style="padding:4px 9px;border:1px solid #2563EB;color:#2563EB;background:#fff;border-radius:5px;font-size:11px;cursor:pointer;">📄 Import units from floor plan (PDF)</button> <button type="button" onclick="setupImportUnitsFromExcelFloor(this)" style="padding:4px 9px;border:1px solid #15803D;color:#15803D;background:#fff;border-radius:5px;font-size:11px;cursor:pointer;">📊 Import units from Excel</button> <span style="font-size:10px;color:#94A3B8;">Then use "Copy from" to repeat this floor on typical floors.</span></div>
       </div>`).join('');
     }
     // "100 LW-A1, 101-105, 110" -> [{apt:'100', model:'LW-A1'}, {apt:'101'}, … {apt:'110'}]
@@ -8812,6 +8814,113 @@ animateModalClose('projectSetupModal', () => { document.getElementById('projectS
         });
       }
       return [...rooms.entries()].map(([apt, label]) => ({ apt, label })).sort((a, b) => a.apt.length - b.apt.length || a.apt.localeCompare(b.apt, undefined, { numeric: true }));
+    }
+    // ---- Project Setup: units Excel (download template / upload) ----
+    function setupExcelCollect() {
+      const residential = [], special = [];
+      document.querySelectorAll('#setupBuildingsList > div[data-type]').forEach(row => {
+        const name = (row.querySelector('input[type="text"]')?.value || '').trim(); if (!name) return;
+        if (row.dataset.type === 'special') { special.push({ name }); return; }
+        const cfg = setupBuildingConfigFromRow(row);
+        residential.push({ name, units: setupUnitList(cfg).map(u => ({ floor: u.floorNumber, apt: u.apt, model: u.model || '' })) });
+      });
+      return { residential, special };
+    }
+    async function setupExportUnitsExcel() {
+      try {
+        const E = await quantityLoadExcelJs(); const projectName = getProjectName(); const { residential, special } = setupExcelCollect();
+        const wb = new E.Workbook(); wb.creator = 'Aireko Energy Group'; wb.title = `${projectName} · Project Setup units`;
+        let logo = null;
+        try { const blob = await (await fetch('assets/aeg-logo-crop.png')).blob(); const base64 = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }); logo = wb.addImage({ base64, extension: 'png' }); } catch (_) {}
+        const NAVY = 'FF1E3A8A', thin = { style: 'thin', color: { argb: 'FFCBD5E1' } }, border = { top: thin, left: thin, bottom: thin, right: thin };
+        const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+        const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+        const head = (ws, lastCol, title) => {
+          ws.getRow(1).height = 48; if (logo !== null) ws.addImage(logo, { tl: { col: 0.1, row: 0.12 }, ext: { width: 168, height: 50 } });
+          ws.mergeCells(`C1:${lastCol}1`); const s = ws.getCell('C1'); s.value = `${projectName} · ${today}`; s.font = { bold: true, color: { argb: 'FF64748B' } }; s.alignment = { horizontal: 'right', vertical: 'middle' };
+          ws.getRow(2).height = 30; ws.mergeCells(`A2:${lastCol}2`); const b = ws.getCell('A2'); b.value = title; b.font = { size: 16, bold: true, color: { argb: 'FFFFFFFF' } }; b.fill = fill('FF2563EB'); b.alignment = { vertical: 'middle', indent: 1 };
+        };
+        const ins = wb.addWorksheet('Instructions', { views: [{ showGridLines: false }] }); ins.properties.tabColor = { argb: NAVY }; ins.columns = [{ width: 4 }, { width: 110 }];
+        head(ins, 'B', 'Project Setup · Units template');
+        let r = 4; [['How to fill it', true], ['1. Go to the "Units" tab. One row per unit: Building / Area, Type, Floor, Unit and Model.', false], ['2. Type is "Residential" (apartments, townhomes) or "Special" (clubhouse, parking, rooms). For Special, only the name is needed.', false], ['3. Floor is a number (1, 2, 3…). Unit is the unit number exactly as on the plans (e.g. 301). Model is the unit type (e.g. A1, TH-B8); it can be empty.', false], ['4. Fill only the yellow columns. Do not rename the tab or the column titles.', false], ['5. In the app: Project Setup → Upload Excel. You will see a preview and nothing changes until you confirm and press Save.', false]].forEach(([t, bold]) => { ins.getCell(r, 2).value = t; ins.getCell(r, 2).font = { size: bold ? 12 : 11, bold, color: { argb: bold ? NAVY : 'FF334155' } }; ins.getCell(r, 2).alignment = { wrapText: true, vertical: 'top' }; ins.getRow(r).height = bold ? 22 : 30; r++; });
+        const ws = wb.addWorksheet('Units', { views: [{ state: 'frozen', ySplit: 5, showGridLines: false }] }); ws.properties.tabColor = { argb: 'FF2563EB' };
+        ws.columns = [{ width: 26 }, { width: 14 }, { width: 9 }, { width: 14 }, { width: 18 }];
+        head(ws, 'E', 'Units by building and floor'); ws.mergeCells('A3:E3'); ws.getCell('A3').value = 'Fill only the yellow columns · Type: Residential or Special'; ws.getCell('A3').font = { italic: true, color: { argb: 'FF64748B' } };
+        const hr = ws.getRow(5); hr.values = ['Building / Area', 'Type', 'Floor', 'Unit', 'Model']; hr.height = 24;
+        hr.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(NAVY); c.alignment = { vertical: 'middle', horizontal: 'center' }; c.border = border; });
+        const rows = []; residential.forEach(b => b.units.forEach(u => rows.push([b.name, 'Residential', u.floor, u.apt, u.model]))); special.forEach(s => rows.push([s.name, 'Special', '', '', '']));
+        if (!rows.length) rows.push(['Building 1', 'Residential', 1, '101', 'A1'], ['Building 1', 'Residential', 1, '102', 'B1'], ['Clubhouse', 'Special', '', '', '']);
+        let n = 6; rows.forEach(v => { const row = ws.getRow(n++); row.values = v; row.eachCell({ includeEmpty: true }, (c, i) => { c.border = border; c.font = { size: 10 }; c.fill = fill('FFFEF9C3'); if (i > 1) c.alignment = { horizontal: 'center' }; }); });
+        for (let i = n; i < n + 300; i++) { const row = ws.getRow(i); for (let c = 1; c <= 5; c++) { const cell = row.getCell(c); cell.fill = fill('FFFEF9C3'); cell.border = border; if (c === 2) cell.dataValidation = { type: 'list', allowBlank: true, formulae: ['"Residential,Special"'] }; } }
+        for (let i = 6; i < n; i++) ws.getCell(i, 2).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Residential,Special"'] };
+        ws.autoFilter = { from: 'A5', to: `E${n - 1}` }; ws.pageSetup = { orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:5', paperSize: 1 }; wb.views = [{ activeTab: 1 }];
+        const buffer = await wb.xlsx.writeBuffer();
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+        a.download = `${projectName.replace(/[^\w.-]+/g, '-')}_Setup_Units_Template.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      } catch (error) { console.error(error); alert('Could not build the Excel file: ' + (error.message || error)); }
+    }
+    async function setupReadUnitsExcel(file) {
+      const E = await quantityLoadExcelJs(); const wb = new E.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+      const ws = wb.worksheets.find(w => w.name.trim().toLowerCase() === 'units') || wb.worksheets.find(w => /unit/i.test(w.name) && !/instruction/i.test(w.name));
+      if (!ws) throw new Error('The "Units" tab was not found. Use the template.');
+      const text = v => { if (v == null) return ''; if (typeof v === 'object') return String(v.result ?? v.text ?? (v.richText ? v.richText.map(x => x.text).join('') : '')).trim(); return String(v).trim(); };
+      let header = 0; const col = {};
+      ws.eachRow((row, i) => { if (header) return; const c = row.values.map(text).map(v => v.toLowerCase()); const f = re => c.findIndex(v => re.test(v)); if (f(/^(building|edificio)/) > 0 && f(/^unit/) > 0) { header = i; col.b = f(/^(building|edificio)/); col.t = f(/^type|^tipo/); col.f = f(/^(floor|piso)/); col.u = f(/^unit/); col.m = f(/^(model|modelo)/); } });
+      if (!header) throw new Error('Could not find the header row (Building / Area, Type, Floor, Unit, Model). Use the template.');
+      const out = { residential: new Map(), special: [], skipped: 0 };
+      ws.eachRow((row, i) => {
+        if (i <= header) return; const v = row.values; const b = text(v[col.b]); if (!b) return;
+        const type = col.t > 0 ? text(v[col.t]).toLowerCase() : 'residential';
+        if (/^special|^especial/.test(type)) { if (!out.special.includes(b)) out.special.push(b); return; }
+        const floor = parseInt(text(v[col.f]).replace(/[^0-9]/g, ''), 10), apt = text(v[col.u]).replace(/\s+/g, ''), model = col.m > 0 ? text(v[col.m]).replace(/\s+/g, ' ') : '';
+        if (!floor || !apt) { out.skipped++; return; }
+        if (!out.residential.has(b)) out.residential.set(b, new Map());
+        const fl = out.residential.get(b); if (!fl.has(floor)) fl.set(floor, []); if (!fl.get(floor).some(u => u.apt === apt)) fl.get(floor).push({ apt, model });
+      });
+      return out;
+    }
+    function setupFloorConfigFromUnits(units, floor) {
+      return { floor, unitsPerFloor: Math.min(99, units.length), prefix: '', model: '', underground: floor === 1, unitList: units.map(u => u.model ? `${u.apt} ${u.model}` : u.apt).join(', ') };
+    }
+    async function setupImportUnitsExcel(input) {
+      const file = input?.files?.[0]; if (input) input.value = ''; if (!file) return;
+      let data; try { data = await setupReadUnitsExcel(file); } catch (e) { alert(e.message || e); return; }
+      if (!data.residential.size && !data.special.length) { alert('No units were found in this file.'); return; }
+      const esc = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const existing = new Set(Array.from(document.querySelectorAll('#setupBuildingsList > div[data-type]')).map(r => (r.querySelector('input[type="text"]')?.value || '').trim().toLowerCase()));
+      const lines = [...data.residential].map(([name, fl]) => { const floors = [...fl.keys()].sort((a, b) => a - b); const total = [...fl.values()].reduce((s, l) => s + l.length, 0); const models = new Set([...fl.values()].flat().map(u => u.model).filter(Boolean)).size; return `<tr><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0;"><b>${esc(name)}</b>${existing.has(name.toLowerCase()) ? ' <span style="color:#B45309;font-size:11px;">(replaces the current one)</span>' : ''}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0;text-align:center;">${floors.length}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0;text-align:center;">${total}</td><td style="padding:5px 8px;border-bottom:1px solid #E2E8F0;text-align:center;">${models}</td></tr>`; }).join('');
+      const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;';
+      ov.innerHTML = `<div style="background:#fff;border-radius:10px;max-width:560px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.3);"><div style="padding:14px 16px;border-bottom:1px solid #E2E8F0;"><b>Preview · ${esc(file.name)}</b><div style="font-size:12px;color:#64748B;margin-top:4px;">Nothing changes until you press Apply, and the setup is only saved when you save it.</div></div><div style="overflow:auto;padding:10px 16px;font-size:13px;"><table style="width:100%;border-collapse:collapse;"><tr style="color:#64748B;font-size:11px;"><th style="text-align:left;padding:4px 8px;">Building</th><th>Floors</th><th>Units</th><th>Models</th></tr>${lines}</table>${data.special.length ? `<div style="margin-top:10px;font-size:12px;"><b>Special units:</b> ${esc(data.special.join(', '))}</div>` : ''}${data.skipped ? `<div style="margin-top:8px;font-size:12px;color:#B45309;">${data.skipped} row(s) without floor or unit were skipped.</div>` : ''}</div><div style="padding:12px 16px;border-top:1px solid #E2E8F0;display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="xl-cancel" style="padding:7px 12px;border:1px solid #CBD5E1;background:#fff;border-radius:6px;cursor:pointer;">Cancel</button><button type="button" class="xl-ok" style="padding:7px 12px;border:0;background:#2563EB;color:#fff;border-radius:6px;cursor:pointer;">Apply</button></div></div>`;
+      document.body.appendChild(ov); ov.querySelector('.xl-cancel').onclick = () => ov.remove();
+      ov.querySelector('.xl-ok').onclick = () => {
+        const rowsByName = new Map(Array.from(document.querySelectorAll('#setupBuildingsList > div[data-type]')).map(r => [(r.querySelector('input[type="text"]')?.value || '').trim().toLowerCase(), r]));
+        data.residential.forEach((fl, name) => {
+          const floors = [...fl.keys()].sort((a, b) => a - b); const floorConfigs = floors.map(f => setupFloorConfigFromUnits(fl.get(f), f));
+          const old = rowsByName.get(name.toLowerCase()); if (old) old.remove();
+          addSetupBuilding({ name, type: 'residential', floors: floors[floors.length - 1], unitsPerFloor: Math.max(...floorConfigs.map(c => c.unitsPerFloor)), prefix: '', floorConfigs });
+        });
+        data.special.forEach(name => { if (!rowsByName.has(name.toLowerCase())) addSetupBuilding({ name, type: 'special' }); });
+        ov.remove();
+      };
+    }
+    // Same as the PDF import, per floor: reads the rows of this building and floor.
+    function setupImportUnitsFromExcelFloor(btn) {
+      const row = btn.closest('.setup-floor-row'); const floor = parseInt(row?.querySelector('.setup-floor-number')?.value, 10) || 0;
+      const building = (btn.closest('[id^="setupBuilding_"]')?.querySelector('input[type="text"]')?.value || '').trim().toLowerCase();
+      const input = document.createElement('input'); input.type = 'file'; input.accept = '.xlsx';
+      input.onchange = async () => {
+        const file = input.files?.[0]; if (!file) return; let data;
+        try { data = await setupReadUnitsExcel(file); } catch (e) { alert(e.message || e); return; }
+        const match = [...data.residential].find(([n]) => n.toLowerCase() === building) || (data.residential.size === 1 ? [...data.residential][0] : null);
+        const units = match ? match[1].get(floor) : null;
+        if (!units?.length) { alert(`No units for floor ${floor}${building ? ` of this building` : ''} were found in this file.`); return; }
+        const list = row.querySelector('.setup-floor-list');
+        if (list.value.trim() && !confirm('Replace the unit numbers already typed for this floor?')) return;
+        list.value = units.map(u => u.model ? `${u.apt} ${u.model}` : u.apt).join(', ');
+        const count = row.querySelector('.setup-floor-units'); if (count) count.value = Math.min(99, units.length);
+        const id = row.closest('[id^="setupBuilding_"]')?.id; if (id) setupUpdateNumberPreview(id);
+      };
+      input.click();
     }
     function setupImportUnitsFromPlan(btn) {
       const row = btn.closest('.setup-floor-row');
