@@ -3086,6 +3086,20 @@ Object.assign(APP_TRANSLATIONS.en, {
         const th = ts.getRow(5); th.values = ['System', 'Item', 'Total quantity', 'Unit']; th.height = 22; th.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(NAVY); c.alignment = { vertical: 'middle', horizontal: 'center' }; c.border = border; });
         let tr = 6; SYS.forEach(sys => { [...totals.entries()].filter(([k]) => k.startsWith(sys + '\u0000')).sort((a, b) => b[1] - a[1]).forEach(([k, q]) => { const row = ts.getRow(tr++); row.values = [sys, k.split('\u0000')[1], q, 'EA']; row.eachCell({ includeEmpty: true }, c => { c.border = border; c.font = { size: 10 }; }); row.getCell(3).alignment = { horizontal: 'center' }; row.getCell(3).font = { size: 10, bold: true }; row.getCell(4).alignment = { horizontal: 'center' }; }); });
         ts.autoFilter = { from: 'A5', to: `D${Math.max(6, tr - 1)}` }; ts.pageSetup = { orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:5', paperSize: 1 };
+        // Optional last tab: which unit numbers are assigned to each model.
+        const us = wb.addWorksheet('Units by model', { views: [{ state: 'frozen', ySplit: 5, showGridLines: false }] }); us.properties.tabColor = { argb: 'FF64748B' };
+        us.columns = [{ width: 16 }, { width: 8 }, { width: 9 }, { width: 110 }];
+        us.getRow(1).height = 48; addLogo(us, 0); stamp(us, 'C1:D1'); us.getRow(2).height = 30; band(us, 'A2:D2', 'Assigned units by model', 'FF64748B');
+        us.mergeCells('A3:D3'); us.getCell('A3').value = 'Optional reference tab: unit numbers assigned to each model. You can delete this tab; the upload ignores it.'; us.getCell('A3').font = { italic: true, color: { argb: 'FF64748B' } };
+        const uh = us.getRow(5); uh.values = ['Model', 'Type', 'Units', 'Unit numbers (floor in parentheses)']; uh.height = 22; uh.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(NAVY); c.alignment = { vertical: 'middle', horizontal: 'center' }; c.border = border; });
+        let ur = 6; models.forEach(t => {
+          const list = quantityModelAssignedUnits(t).slice().sort((a, b) => String(a.apt).localeCompare(String(b.apt), undefined, { numeric: true }));
+          if (!list.length) return;
+          const row = us.getRow(ur++); row.values = [t, typeOf(t), list.length, list.map(u => `${u.apt}${u.floor != null && u.floor !== '' ? ` (${u.floor})` : ''}`).join(', ')];
+          row.eachCell({ includeEmpty: true }, (c, i) => { c.border = border; c.font = { size: 10 }; c.alignment = { vertical: 'top', wrapText: i === 4, horizontal: i === 4 ? 'left' : 'center' }; });
+          row.getCell(1).font = { size: 10, bold: true, color: { argb: NAVY } };
+        });
+        us.autoFilter = { from: 'A5', to: `D${Math.max(6, ur - 1)}` }; us.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:5', paperSize: 1 };
         // Sign-off block on the Instructions sheet.
         r += 1; ins.getCell(r, 2).value = 'Sign-off'; ins.getCell(r, 2).font = { bold: true, size: 12, color: { argb: NAVY } }; r++;
         ['Prepared by:  ______________________    Date:  ____________', 'Reviewed / approved by:  ______________________    Date:  ____________'].forEach(text => { ins.getCell(r, 2).value = text; ins.getRow(r).height = 28; r++; });
