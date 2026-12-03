@@ -23,8 +23,8 @@ async function image(path, auth) {
 }
 const PART_NAME = { 1: 'top-left', 2: 'top-right', 3: 'bottom-left', 4: 'bottom-right' };
 const SYSTEM = `You count symbols on electrical/fire-alarm/low-voltage construction drawings for a takeoff.
-You get the WHOLE SHEET (for the legend, room names and where the requested area is) and ONE QUARTER of it in high detail.
-Count ONLY the symbols drawn inside the QUARTER image, and only inside the area the user asks for (e.g. "Hallway 2", "Corridor 2", a unit or room). If the user names no area, count the whole quarter.
+You get the WHOLE SHEET (for the legend, room names and where the requested area is) and ONE REGION of it (a quarter or a small tile) in high detail.
+Count ONLY the symbols drawn inside the REGION image (a symbol cut by the region edge counts only if more than half of it is visible), and only inside the area the user asks for (e.g. "Hallway 2", "Corridor 2", a unit or room). If the user names no area, count the whole quarter.
 Use the sheet legend/symbol list to name each symbol type. When a LEGEND SHEET image is provided (third image), identify every symbol ONLY by that legend and count only symbols it defines; if a symbol is not defined in the legend, do not count it. Count each symbol once. Do not count legend, schedule, detail or key-plan symbols.
 Reply ONLY with JSON: {"area_in_quarter": true|false, "items":[{"symbol":"legend name or short description","tag":"fixture tag if shown, e.g. F1","count":0}], "notes":"one short line"}.
 If the requested area is not inside this quarter: {"area_in_quarter": false, "items": [], "notes": ""}. Never guess counts you cannot see.`;
@@ -56,10 +56,10 @@ export default async (request) => {
     }
 
     const documentId = String(input.documentId || ''); const pageNumber = Math.max(1, Number(input.page) || 1); const part = Number(input.part);
-    if (!/^[0-9a-f-]{36}$/i.test(documentId) || !PART_NAME[part]) return json(400, { error: 'Missing drawing or part' });
+    if (!/^[0-9a-f-]{36}$/i.test(documentId) || !Number.isInteger(part) || part < 1 || part > 13) return json(400, { error: 'Missing drawing or part' });
     const rows = await sb(`/rest/v1/ai_document_pages?document_id=eq.${documentId}&page_number=eq.${pageNumber}&select=extracted`, auth);
     const paths = rows?.[0]?.extracted?.images;
-    if (!Array.isArray(paths) || paths.length < 5) return json(409, { error: 'This sheet has no page images yet. Use Re-read on it in the Knowledge Base.' });
+    if (!Array.isArray(paths) || paths.length < 5 || !paths[part]) return json(409, { error: 'This sheet has no page images yet. Use Re-read on it in the Knowledge Base.' });
     const legendIds = (Array.isArray(input.legendDocumentIds) ? input.legendDocumentIds : []).map(String).slice(0, 3);
     const legendImages = [];
     for (const legendId of legendIds) {
@@ -73,7 +73,7 @@ export default async (request) => {
     const response = await fetch(`${AI_BASE}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(24000), headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(adaptPayload('chat/completions', {
       model: MODEL, temperature: 0, seed: 50, max_tokens: 700, response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: [
-        { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 500)}\nFirst image: whole sheet. Second image: the ${PART_NAME[part]} quarter — count only here.` },
+        { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 500)}\nFirst image: whole sheet. Second image: the ${part <= 4 ? PART_NAME[part] + ' quarter' : `tile ${part - 4} of a 3x3 grid (left-to-right, top-to-bottom)`} — count only here.` },
         { type: 'image_url', image_url: { url: whole, detail: 'low' } },
         { type: 'image_url', image_url: { url: quarter, detail: 'high' } },
         ...legendImages.flatMap(url => [{ type: 'text', text: 'Next image: a LEGEND / SYMBOL LIST sheet of this project. Identify symbols only by it.' }, { type: 'image_url', image_url: { url, detail: 'high' } }])

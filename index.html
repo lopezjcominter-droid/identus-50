@@ -2809,6 +2809,26 @@ Object.assign(APP_TRANSLATIONS.en, {
       } catch (error) { console.error(error); alert('Could not add the legend sheet: ' + (error.message || error)); }
       await quantityAiLegendRefresh();
     }
+    // 3x3 tiles of the first page: small regions hold few symbols each, which is
+    // what makes counting reliable. Stored next to the 5 standard page images.
+    async function quantityAiEnsureTiles(documentId, blob) {
+      const { data } = await sbClient.from('ai_document_pages').select('id,extracted').eq('document_id', documentId).eq('page_number', 1).single();
+      const images = data?.extracted?.images || []; if (images.length >= 14) return true; if (images.length < 5) return false;
+      const pdfjs = await quantityEnsurePdfJs(); const pdf = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise; const page = await pdf.getPage(1);
+      const base = page.getViewport({ scale: 1 }); const scale = Math.min(4800 / base.width, Math.sqrt(20000000 / (base.width * base.height))); const viewport = page.getViewport({ scale });
+      const full = document.createElement('canvas'); full.width = Math.ceil(viewport.width); full.height = Math.ceil(viewport.height);
+      const ctx = full.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, full.width, full.height); await page.render({ canvasContext: ctx, viewport }).promise;
+      const tw = Math.ceil(full.width / 3), th = Math.ceil(full.height / 3); const paths = [];
+      for (let n = 0; n < 9; n++) {
+        const c = document.createElement('canvas'); const sx = (n % 3) * tw, sy = Math.floor(n / 3) * th; c.width = Math.min(tw, full.width - sx); c.height = Math.min(th, full.height - sy);
+        c.getContext('2d').drawImage(full, sx, sy, c.width, c.height, 0, 0, c.width, c.height);
+        const tile = await new Promise(resolve => c.toBlob(resolve, 'image/jpeg', 0.88)); const path = `${PROJECT_ID}/pages/${documentId}/tile${n + 1}.jpg`;
+        const up = await sbClient.storage.from('ai-docs').upload(path, tile, { contentType: 'image/jpeg', upsert: true }); if (up.error) throw up.error; paths.push(path);
+      }
+      try { pdf.destroy(); } catch (_) {}
+      const update = await sbClient.from('ai_document_pages').update({ extracted: { ...data.extracted, images: [...images.slice(0, 5), ...paths] } }).eq('id', data.id); if (update.error) throw update.error;
+      return true;
+    }
     async function quantityAiEnsureDocument(file) {
       const buffer = await file.arrayBuffer();
       const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -2836,14 +2856,15 @@ Object.assign(APP_TRANSLATIONS.en, {
         quantityAiTags = await quantityAiTagFreq(blob).catch(() => null); const tagHost = document.getElementById('quantityAiTags'); if (tagHost) tagHost.innerHTML = quantityAiTagHtml();
         say('Adding the drawing to the AI Knowledge Base and reading it… (about 1 minute the first time)');
         const documentId = await quantityAiEnsureDocument(file);
+        say('Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
         const session = (await sbClient.auth.getSession()).data.session; const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY };
         const hints = quantityAiHints(store);
         say('Counting symbols — two independent readings (about 30 seconds)…');
         const request = `Count every electrical symbol on the plan (receptacles, switches, junction boxes, smoke detectors, data outlets, light fixtures).${hints ? ' ' + hints : ''}`;
         const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; });
-        const passes = await Promise.all([0, 1].map(() => Promise.allSettled([1, 2, 3, 4].map(call))));
+        const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
         const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiCategory(`${i.symbol} ${i.tag || ''}`); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
-        if (totals.every(p => p.failed === 4)) throw new Error('The AI could not read the drawing. Try again.');
+        if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
         quantityAiReview = { type, system, rows: {}, at: new Date().toISOString() };
         quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
@@ -2862,7 +2883,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const use = state === '✅' ? '' : [...new Set([a, b])].map(btn).join(' ');
         return `<tr><td style="padding:4px 6px;">${state}</td><td style="padding:4px 6px;font-weight:600;">${label}</td><td style="padding:4px 6px;text-align:center;">${a}</td><td style="padding:4px 6px;text-align:center;">${b}</td><td style="padding:4px 6px;text-align:center;">${mine.length ? cur : '—'}</td><td style="padding:4px 6px;color:#64748B;">${note}</td><td style="padding:4px 6px;">${use}</td></tr>`;
       }).filter(Boolean).join('');
-      host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="font-weight:700;color:#1E3A8A;margin-bottom:6px;">🎯 AI count check · ${officialFinalEscape(quantityAiReview.type)} / ${officialFinalEscape(quantityAiReview.system)}</div>${failed ? `<div style="font-size:12px;color:#B45309;margin-bottom:6px;">⚠️ ${failed} of 8 sheet quarters could not be read; totals may be low.</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="text-align:left;color:#475569;"><th></th><th style="padding:4px 6px;">Item</th><th style="padding:4px 6px;">AI #1</th><th style="padding:4px 6px;">AI #2</th><th style="padding:4px 6px;">Checklist</th><th style="padding:4px 6px;">Note</th><th></th></tr>${rows || '<tr><td colspan="7" style="padding:6px;color:#64748B;">No countable symbols found.</td></tr>'}</table><div style="font-size:11px;color:#64748B;margin-top:6px;">AI counts are a draft. Nothing changes until you edit the lines and press <strong>Save checklist</strong>; your corrections teach the next reading.</div></div>`;
+      host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="font-weight:700;color:#1E3A8A;margin-bottom:6px;">🎯 AI count check · ${officialFinalEscape(quantityAiReview.type)} / ${officialFinalEscape(quantityAiReview.system)}</div>${failed ? `<div style="font-size:12px;color:#B45309;margin-bottom:6px;">⚠️ ${failed} sheet regions could not be read; totals may be low.</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="text-align:left;color:#475569;"><th></th><th style="padding:4px 6px;">Item</th><th style="padding:4px 6px;">AI #1</th><th style="padding:4px 6px;">AI #2</th><th style="padding:4px 6px;">Checklist</th><th style="padding:4px 6px;">Note</th><th></th></tr>${rows || '<tr><td colspan="7" style="padding:6px;color:#64748B;">No countable symbols found.</td></tr>'}</table><div style="font-size:11px;color:#64748B;margin-top:6px;">AI counts are a draft. Nothing changes until you edit the lines and press <strong>Save checklist</strong>; your corrections teach the next reading.</div></div>`;
     }
     function quantityAiUse(cat, value) {
       const line = quantityAiChecklistRows().filter(l => l.cat === cat); if (line.length === 1 && line[0].input) { line[0].input.value = String(value); line[0].input.dispatchEvent(new Event('input', { bubbles: true })); }
