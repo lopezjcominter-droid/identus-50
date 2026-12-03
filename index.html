@@ -2847,32 +2847,33 @@ Object.assign(APP_TRANSLATIONS.en, {
     async function quantityAiCountCheck() {
       const type = quantityChecklistTemplateType, system = quantityChecklistTemplateSystem; const host = document.getElementById('quantityAiReview'); if (!type || !host) return;
       const say = (html, color) => { host.innerHTML = `<div style="font-size:12px;color:${color || '#1D4ED8'};">${html}</div>`; };
+      const prog = (pct, label) => { pct = Math.max(0, Math.min(100, Math.round(pct))); host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="display:flex;justify-content:space-between;font-size:12px;color:#1E3A8A;margin-bottom:6px;"><span>${label}</span><strong>${pct}%</strong></div><div style="height:10px;background:#DBEAFE;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:#2563EB;transition:width .3s;"></div></div></div>`; };
       if (system === 'Wiring') { say('Wiring lines are circuits from the panel schedule; the AI count does not apply to them.', '#92400E'); return; }
       try {
         const store = quantityStore(); const template = store.templates?.[type]; const drawing = quantityModelSystemDrawing(template, system) || quantityModelSystemDrawing(template, 'Rough-In');
         if (!drawing) throw new Error('This model has no drawing yet.');
-        say('Preparing the drawing…');
+        prog(3, 'Preparing the drawing…');
         const url = quantityResolveDrawingUrl(drawing.dataUrl, drawing.storagePath) || await quantityStoragePreviewUrl(drawing.storagePath);
         // Symbols change from project to project: without the legend sheet the AI would guess.
         const legendDocs = await quantityAiLegendDocs();
         if (!legendDocs.length) throw new Error('Upload the project legend sheet first (button above). Symbols change between projects, so without it the AI would be guessing.');
         const blob = await (await fetch(url)).blob(); const file = new File([blob], drawing.name || `${type}.pdf`, { type: 'application/pdf' });
         quantityAiTags = await quantityAiTagFreq(blob).catch(() => null); const tagHost = document.getElementById('quantityAiTags'); if (tagHost) tagHost.innerHTML = quantityAiTagHtml();
-        say('Adding the drawing to the AI Knowledge Base and reading it… (about 1 minute the first time)');
+        prog(12, 'Adding the drawing to the AI Knowledge Base and reading it…');
         const documentId = await quantityAiEnsureDocument(file);
-        say('Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
+        prog(35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
         const session = (await sbClient.auth.getSession()).data.session; const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY };
         const hints = quantityAiHints(store);
-        say('Counting symbols — two independent readings (about 30 seconds)…');
+        prog(45, 'Counting symbols — two independent readings…'); let doneCalls = 0; const totalCalls = regions.length * 2;
         const request = `Count every electrical symbol on the plan (receptacles, switches, junction boxes, smoke detectors, data outlets, light fixtures).${hints ? ' ' + hints : ''}`;
-        const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; });
+        const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { doneCalls++; prog(45 + 50 * doneCalls / totalCalls, `Counting symbols — two independent readings (${doneCalls}/${totalCalls})…`); });
         const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
         const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiCategory(`${i.symbol} ${i.tag || ''}`); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
         if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
         quantityAiReview = { type, system, rows: {}, at: new Date().toISOString(), verified: false }; quantityAiLastTotals = totals;
         const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiCategory(`${it.symbol} ${it.tag || ''}`); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
         quantityPlanSetMarkers(markers); quantityPlanFill(); quantityPlanVerifyButton();
-        quantityAiRenderReview(totals, store);
+        prog(100, 'Done'); quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
     }
     function quantityAiRenderReview(totals, store) {
