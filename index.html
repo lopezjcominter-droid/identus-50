@@ -2725,8 +2725,9 @@ Object.assign(APP_TRANSLATIONS.en, {
       excelBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;color:#475569;';
       excelBar.innerHTML = `<label class="btn btn-primary" style="font-size:11px;padding:5px 9px;cursor:pointer;">⬆ Upload Excel (all systems)<input type="file" accept=".xlsx" style="display:none" onchange="quantityImportAllChecklistsExcel(this)"></label><label class="btn btn-secondary" style="font-size:11px;padding:5px 9px;cursor:pointer;">⬆ Upload Excel (${officialFinalEscape(tplSystem)})<input type="file" accept=".xlsx" style="display:none" onchange="quantityImportChecklistExcel(this)"></label><button type="button" class="btn btn-secondary" style="font-size:11px;padding:5px 9px;" onclick="quantityExportChecklistsExcel()">⬇ Excel template (all checklists)</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:5px 9px;" onclick="quantityAiCountCheck()">🎯 AI count check</button><span>Quantity 0 or empty is not added. Systems that are off for this model are skipped.</span>`;
       content.prepend(excelBar);
-      const aiHost = document.createElement('div'); aiHost.id = 'quantityAiReview'; aiHost.style.cssText = 'margin-bottom:10px;'; excelBar.after(aiHost); const tagHost = document.createElement('div'); tagHost.id = 'quantityAiTags'; excelBar.after(tagHost); const legendHost = document.createElement('div'); legendHost.id = 'quantityAiLegend'; legendHost.style.cssText = 'margin-bottom:8px;'; excelBar.after(legendHost); quantityAiLegendRefresh(); quantityAiReview = null; quantityAiTags = null;
+      const aiHost = document.createElement('div'); aiHost.id = 'quantityAiReview'; aiHost.style.cssText = 'margin-bottom:10px;'; excelBar.after(aiHost); const tagHost = document.createElement('div'); tagHost.id = 'quantityAiTags'; excelBar.after(tagHost); const legendHost = document.createElement('div'); legendHost.id = 'quantityAiLegend'; legendHost.style.cssText = 'margin-bottom:8px;'; excelBar.after(legendHost); quantityAiLegendRefresh(); quantityAiReview = null; quantityAiTags = null; quantityAiLastTotals = null; quantityPlan = null;
       modal.style.display = 'flex';
+      quantityPlanMount(quantityModelSystemDrawing(template, tplSystem));
     }
     // ---- AI count check -------------------------------------------------
     // The AI counts the model drawing twice (4 sheet quarters each). The result
@@ -2863,11 +2864,13 @@ Object.assign(APP_TRANSLATIONS.en, {
         const hints = quantityAiHints(store);
         say('Counting symbols — two independent readings (about 30 seconds)…');
         const request = `Count every electrical symbol on the plan (receptacles, switches, junction boxes, smoke detectors, data outlets, light fixtures).${hints ? ' ' + hints : ''}`;
-        const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; });
+        const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; });
         const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
         const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiCategory(`${i.symbol} ${i.tag || ''}`); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
         if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
-        quantityAiReview = { type, system, rows: {}, at: new Date().toISOString() };
+        quantityAiReview = { type, system, rows: {}, at: new Date().toISOString(), verified: false }; quantityAiLastTotals = totals;
+        const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiCategory(`${it.symbol} ${it.tag || ''}`); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
+        quantityPlanSetMarkers(markers); quantityPlanFill(); quantityPlanVerifyButton();
         quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
     }
@@ -2880,12 +2883,23 @@ Object.assign(APP_TRANSLATIONS.en, {
         const past = quantityAiCorrectionCount(store, cat); let state = '✅', note = 'Both readings match the checklist';
         if (!a && !b && cur) { state = '❌'; note = 'The AI found none'; } else if (a !== b) { state = '⚠️'; note = 'The two readings differ'; } else if (a !== cur) { state = '⚠️'; note = mine.length ? 'Differs from the checklist' : 'No checklist line for this'; }
         if (past >= 2 && state === '✅') { state = '⚠️'; note = `Corrected ${past} times before`; } else if (past >= 2) note += ` · corrected ${past} times before`;
+        const pl = quantityPlan?.markers?.length ? (quantityPlanCounts()[cat] || 0) : null;
+        if (pl !== null && pl !== cur && state === '✅') { state = '⚠️'; note = 'Plan markers differ from the checklist'; }
         quantityAiReview.rows[cat] = { ai: [a, b], cur };
         const btn = v => `<button type="button" class="btn btn-secondary" style="font-size:10px;padding:2px 6px;" ${mine.length === 1 ? `onclick="quantityAiUse('${cat}',${v})"` : 'disabled title="Needs exactly one checklist line for this item"'}>Use ${v}</button>`;
-        const use = state === '✅' ? '' : [...new Set([a, b])].map(btn).join(' ');
-        return `<tr><td style="padding:4px 6px;">${state}</td><td style="padding:4px 6px;font-weight:600;">${label}</td><td style="padding:4px 6px;text-align:center;">${a}</td><td style="padding:4px 6px;text-align:center;">${b}</td><td style="padding:4px 6px;text-align:center;">${mine.length ? cur : '—'}</td><td style="padding:4px 6px;color:#64748B;">${note}</td><td style="padding:4px 6px;">${use}</td></tr>`;
+        const use = state === '✅' ? '' : [...new Set(pl !== null ? [pl, a, b] : [a, b])].map(btn).join(' ');
+        return `<tr><td style="padding:4px 6px;">${state}</td><td style="padding:4px 6px;font-weight:600;">${label}</td><td style="padding:4px 6px;text-align:center;">${a}</td><td style="padding:4px 6px;text-align:center;">${b}</td><td style="padding:4px 6px;text-align:center;font-weight:700;">${pl === null ? '—' : pl}</td><td style="padding:4px 6px;text-align:center;">${mine.length ? cur : '—'}</td><td style="padding:4px 6px;color:#64748B;">${note}</td><td style="padding:4px 6px;">${use}</td></tr>`;
       }).filter(Boolean).join('');
-      host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="font-weight:700;color:#1E3A8A;margin-bottom:6px;">🎯 AI count check · ${officialFinalEscape(quantityAiReview.type)} / ${officialFinalEscape(quantityAiReview.system)}</div>${failed ? `<div style="font-size:12px;color:#B45309;margin-bottom:6px;">⚠️ ${failed} sheet regions could not be read; totals may be low.</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="text-align:left;color:#475569;"><th></th><th style="padding:4px 6px;">Item</th><th style="padding:4px 6px;">AI #1</th><th style="padding:4px 6px;">AI #2</th><th style="padding:4px 6px;">Checklist</th><th style="padding:4px 6px;">Note</th><th></th></tr>${rows || '<tr><td colspan="7" style="padding:6px;color:#64748B;">No countable symbols found.</td></tr>'}</table><div style="font-size:11px;color:#64748B;margin-top:6px;">AI counts are a draft. Nothing changes until you edit the lines and press <strong>Save checklist</strong>; your corrections teach the next reading.</div></div>`;
+      host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="font-weight:700;color:#1E3A8A;margin-bottom:6px;">🎯 AI count check · ${officialFinalEscape(quantityAiReview.type)} / ${officialFinalEscape(quantityAiReview.system)}</div>${failed ? `<div style="font-size:12px;color:#B45309;margin-bottom:6px;">⚠️ ${failed} sheet regions could not be read; totals may be low.</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="text-align:left;color:#475569;"><th></th><th style="padding:4px 6px;">Item</th><th style="padding:4px 6px;">AI #1</th><th style="padding:4px 6px;">AI #2</th><th style="padding:4px 6px;">Plan</th><th style="padding:4px 6px;">Checklist</th><th style="padding:4px 6px;">Note</th><th></th></tr>${rows || '<tr><td colspan="8" style="padding:6px;color:#64748B;">No countable symbols found.</td></tr>'}</table><div style="font-size:11px;color:#64748B;margin-top:6px;">AI counts are a draft. Nothing changes until you edit the lines and press <strong>Save checklist</strong>; your corrections teach the next reading.</div></div>`;
+    }
+    // Draft the checklist from the markers: empty lines get the count, missing items get a new line.
+    function quantityPlanFill() {
+      const counts = quantityPlanCounts();
+      QUANTITY_AI_CATEGORIES.forEach(([cat, label]) => {
+        const n = counts[cat] || 0; if (!n) return; let lines = quantityAiChecklistRows().filter(l => l.cat === cat);
+        if (!lines.length) { quantityAddTemplateChecklistLine(); const rows = document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line'); const row = rows[rows.length - 1]; row.querySelector('.quantity-template-description').value = label; lines = quantityAiChecklistRows().filter(l => l.cat === cat); }
+        if (lines.length === 1 && lines[0].input && !(Number(lines[0].input.value) > 0)) lines[0].input.value = String(n);
+      });
     }
     function quantityAiUse(cat, value) {
       const line = quantityAiChecklistRows().filter(l => l.cat === cat); if (line.length === 1 && line[0].input) { line[0].input.value = String(value); line[0].input.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -2902,6 +2916,92 @@ Object.assign(APP_TRANSLATIONS.en, {
       });
       if (found.length) template.aiCorrections = [...(Array.isArray(template.aiCorrections) ? template.aiCorrections : []), ...found].slice(-60);
       quantityAiReview = null;
+    }
+    // ---- Plan pane: the model drawing next to the checklist -------------
+    // Zoom/pan plan with the AI markers on it. Tap a marker to take it out
+    // (or back in), pick "Add" to place a missed one. The marker totals feed
+    // the review table, and Save is blocked until the count is verified.
+    const QUANTITY_AI_COLORS = { recept: '#DC2626', switch: '#2563EB', box: '#7C3AED', smoke: '#EA580C', data: '#0891B2', fixture: '#16A34A' };
+    let quantityPlan = null, quantityAiLastTotals = null;
+    function quantityPlanReset() {
+      quantityPlan = null;
+      const content = document.getElementById('quantityChecklistTemplateContent'); const box = content?.closest('.quantity-modal');
+      if (box) { box.style.maxWidth = '640px'; box.style.width = ''; } if (content) content.style.cssText = 'padding:12px 14px;';
+    }
+    function quantityPlanApply() {
+      const p = quantityPlan; const layer = document.getElementById('quantityPlanLayer'); if (!p || !layer) return;
+      layer.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.k})`; layer.style.setProperty('--mk', `${16 / p.k}px`);
+    }
+    function quantityPlanFit() {
+      const p = quantityPlan, view = document.getElementById('quantityPlanView'); if (!p || !p.w || !view) return;
+      p.k = Math.min(view.clientWidth / p.w, view.clientHeight / p.h); p.x = (view.clientWidth - p.w * p.k) / 2; p.y = (view.clientHeight - p.h * p.k) / 2; quantityPlanApply();
+    }
+    function quantityPlanZoom(factor, cx, cy) {
+      const p = quantityPlan, view = document.getElementById('quantityPlanView'); if (!p || !view) return;
+      if (cx == null) { cx = view.clientWidth / 2; cy = view.clientHeight / 2; }
+      const k = Math.min(Math.max(p.k * factor, 0.02), 6); const real = k / p.k; p.x = cx - (cx - p.x) * real; p.y = cy - (cy - p.y) * real; p.k = k; quantityPlanApply();
+    }
+    function quantityPlanCounts() {
+      const t = {}; (quantityPlan?.markers || []).forEach(m => { if (m.on) t[m.cat] = (t[m.cat] || 0) + 1; }); return t;
+    }
+    function quantityPlanRenderMarks() {
+      const p = quantityPlan, host = document.getElementById('quantityPlanMarks'); if (!p || !host) return;
+      host.innerHTML = p.markers.filter(m => !p.hidden[m.cat]).map(m => `<div data-mk="${m.id}" title="${officialFinalEscape(m.cat)}${m.manual ? ' (added)' : ''} — tap to ${m.on ? 'remove' : 'restore'}" style="position:absolute;left:${m.x * p.w}px;top:${m.y * p.h}px;width:var(--mk);height:var(--mk);margin:calc(var(--mk)/-2) 0 0 calc(var(--mk)/-2);border-radius:50%;box-sizing:border-box;border:calc(var(--mk)/6) ${m.on ? 'solid' : 'dashed'} ${m.on ? QUANTITY_AI_COLORS[m.cat] || '#111' : '#64748B'};background:${m.on ? (QUANTITY_AI_COLORS[m.cat] || '#111') + '33' : 'transparent'};opacity:${m.on ? 1 : 0.55};cursor:pointer;"></div>`).join('');
+      const counts = quantityPlanCounts(); const legend = document.getElementById('quantityPlanLegend');
+      if (legend) legend.innerHTML = QUANTITY_AI_CATEGORIES.filter(([cat]) => p.markers.some(m => m.cat === cat)).map(([cat, label]) => `<button type="button" onclick="quantityPlanToggleCat('${cat}')" title="Show / hide" style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid #CBD5E1;border-radius:999px;background:${p.hidden[cat] ? '#F1F5F9' : '#fff'};font-size:11px;cursor:pointer;opacity:${p.hidden[cat] ? 0.5 : 1};"><span style="width:9px;height:9px;border-radius:50%;background:${QUANTITY_AI_COLORS[cat]};"></span>${officialFinalEscape(label)} <strong>${counts[cat] || 0}</strong></button>`).join('');
+      if (quantityAiLastTotals && quantityAiReview) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
+    }
+    function quantityPlanToggleCat(cat) { if (!quantityPlan) return; quantityPlan.hidden[cat] = !quantityPlan.hidden[cat]; quantityPlanRenderMarks(); }
+    function quantityPlanSetMarkers(markers) {
+      if (!quantityPlan) return; quantityPlan.markers = markers.map((m, i) => ({ id: i + 1, on: true, manual: false, ...m })); quantityPlan.hidden = {}; quantityPlanRenderMarks();
+    }
+    function quantityPlanVerify() {
+      if (!quantityAiReview) return; quantityAiReview.verified = !quantityAiReview.verified; quantityPlanVerifyButton(); if (quantityAiLastTotals) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
+    }
+    function quantityPlanVerifyButton() {
+      const b = document.getElementById('quantityPlanVerify'); if (!b) return; const r = quantityAiReview; b.style.display = r ? '' : 'none';
+      if (r) { b.textContent = r.verified ? '✅ Verified on the plan' : '☐ I verified the count on the plan'; b.style.background = r.verified ? '#DCFCE7' : '#FEF3C7'; b.style.borderColor = r.verified ? '#86EFAC' : '#FCD34D'; }
+    }
+    function quantityPlanBind() {
+      const view = document.getElementById('quantityPlanView'); if (!view) return; let drag = null;
+      view.addEventListener('wheel', e => { e.preventDefault(); const r = view.getBoundingClientRect(); quantityPlanZoom(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+      view.addEventListener('pointerdown', e => { if (!quantityPlan) return; drag = { x: e.clientX, y: e.clientY, px: quantityPlan.x, py: quantityPlan.y, moved: false }; view.setPointerCapture(e.pointerId); view.style.cursor = 'grabbing'; });
+      view.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true; if (drag.moved) { quantityPlan.x = drag.px + dx; quantityPlan.y = drag.py + dy; quantityPlanApply(); } });
+      view.addEventListener('pointerup', e => {
+        const d = drag; drag = null; view.style.cursor = 'grab'; if (!d || d.moved || !quantityPlan) return;
+        const mk = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-mk]');
+        if (mk) { const m = quantityPlan.markers.find(x => String(x.id) === mk.dataset.mk); if (m) { if (m.manual) quantityPlan.markers = quantityPlan.markers.filter(x => x !== m); else m.on = !m.on; quantityPlanRenderMarks(); } return; }
+        const cat = document.getElementById('quantityPlanAdd')?.value; if (!cat) return;
+        const r = view.getBoundingClientRect(); const x = (e.clientX - r.left - quantityPlan.x) / quantityPlan.k / quantityPlan.w, y = (e.clientY - r.top - quantityPlan.y) / quantityPlan.k / quantityPlan.h;
+        if (x < 0 || x > 1 || y < 0 || y > 1) return; quantityPlan.markers.push({ id: Date.now() + Math.random(), cat, x, y, on: true, manual: true }); quantityPlanRenderMarks();
+      });
+      window.addEventListener('resize', () => { if (document.getElementById('quantityPlanView')) quantityPlanFit(); });
+    }
+    async function quantityPlanMount(drawing) {
+      const content = document.getElementById('quantityChecklistTemplateContent'); const box = content?.closest('.quantity-modal'); if (!content || !box) return;
+      if (!drawing || window.innerWidth < 900) { quantityPlanReset(); return; }
+      box.style.maxWidth = '1500px'; box.style.width = '96vw';
+      const side = document.createElement('div'); side.id = 'quantityChecklistPane'; side.style.cssText = 'min-width:0;overflow:auto;max-height:calc(100vh - 190px);';
+      while (content.firstChild) side.appendChild(content.firstChild);
+      content.style.cssText = 'padding:12px 14px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(380px,1fr);gap:14px;align-items:start;';
+      const pane = document.createElement('div'); pane.id = 'quantityPlanPane'; pane.style.cssText = 'min-width:0;border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#F8FAFC;';
+      const btn = 'font-size:12px;padding:3px 9px;';
+      pane.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid #E2E8F0;background:#fff;font-size:11px;"><button type="button" class="btn btn-secondary" style="${btn}" onclick="quantityPlanZoom(1/1.3)">−</button><button type="button" class="btn btn-secondary" style="${btn}" onclick="quantityPlanZoom(1.3)">+</button><button type="button" class="btn btn-secondary" style="${btn}" onclick="quantityPlanFit()">Fit</button><label style="display:inline-flex;align-items:center;gap:4px;color:#475569;">Add <select id="quantityPlanAdd" style="padding:3px;border:1px solid #CBD5E1;border-radius:6px;font-size:11px;"><option value="">— pan only</option>${QUANTITY_AI_CATEGORIES.map(([c, l]) => `<option value="${c}">+ ${officialFinalEscape(l)}</option>`).join('')}</select></label><span id="quantityPlanLegend" style="display:inline-flex;flex-wrap:wrap;gap:4px;"></span><button type="button" id="quantityPlanVerify" class="btn" onclick="quantityPlanVerify()" style="display:none;font-size:11px;padding:3px 9px;border:1px solid #FCD34D;margin-left:auto;"></button></div><div id="quantityPlanView" style="position:relative;height:calc(100vh - 250px);min-height:340px;overflow:hidden;cursor:grab;touch-action:none;background:#E2E8F0;"><div id="quantityPlanLayer" style="position:absolute;left:0;top:0;transform-origin:0 0;"><canvas id="quantityPlanCanvas" style="display:block;background:#fff;"></canvas><div id="quantityPlanMarks" style="position:absolute;left:0;top:0;width:100%;height:100%;"></div></div><div id="quantityPlanMsg" style="position:absolute;left:12px;top:10px;font-size:12px;color:#475569;">Loading plan…</div></div><div style="padding:4px 8px;font-size:11px;color:#64748B;">Scroll to zoom · drag to move · tap a marker to remove it · use “Add” to place one the AI missed.</div>`;
+      content.append(pane, side); quantityPlanBind();
+      const token = Date.now(); quantityPlan = { token, x: 0, y: 0, k: 1, w: 0, h: 0, markers: quantityPlan?.markers || [], hidden: {} };
+      try {
+        const url = quantityResolveDrawingUrl(drawing.dataUrl, drawing.storagePath) || await quantityStoragePreviewUrl(drawing.storagePath || drawing.storage_path);
+        const blob = await (await fetch(url)).blob(); const canvas = document.getElementById('quantityPlanCanvas'); if (!canvas || quantityPlan?.token !== token) return;
+        if (/pdf/i.test(blob.type) || /\.pdf/i.test(String(drawing.name || ''))) {
+          const pdfjs = await quantityEnsurePdfJs(); pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          const pdf = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise; const page = await pdf.getPage(1); const base = page.getViewport({ scale: 1 });
+          const scale = Math.min(4800 / base.width, Math.sqrt(20000000 / (base.width * base.height))); const vp = page.getViewport({ scale });
+          canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height); const ctx = canvas.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); await page.render({ canvasContext: ctx, viewport: vp }).promise; try { pdf.destroy(); } catch (_) {}
+        } else { const bmp = await createImageBitmap(blob); canvas.width = bmp.width; canvas.height = bmp.height; canvas.getContext('2d').drawImage(bmp, 0, 0); }
+        if (quantityPlan?.token !== token) return; quantityPlan.w = canvas.width; quantityPlan.h = canvas.height; canvas.style.width = `${canvas.width}px`; canvas.style.height = `${canvas.height}px`;
+        const marks = document.getElementById('quantityPlanMarks'); if (marks) { marks.style.width = `${canvas.width}px`; marks.style.height = `${canvas.height}px`; }
+        document.getElementById('quantityPlanMsg')?.remove(); quantityPlanFit(); quantityPlanRenderMarks(); quantityPlanVerifyButton();
+      } catch (error) { console.error(error); const m = document.getElementById('quantityPlanMsg'); if (m) { m.textContent = `Plan could not be shown: ${error.message || error}`; m.style.color = '#B91C1C'; } }
     }
     async function quantityChecklistUploadDrawing(input) {
       const type = quantityChecklistTemplateType; const system = document.getElementById('quantityChecklistDrawingSystem')?.value || quantityChecklistTemplateSystem || 'Rough-In';
@@ -2989,7 +3089,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function quantityCloseChecklistTemplate() {
       const modal = document.getElementById('quantityChecklistTemplateModal'); if (modal) modal.style.display = 'none';
-      quantityChecklistTemplateType = ''; quantityChecklistTemplateMode = 'template';
+      quantityChecklistTemplateType = ''; quantityChecklistTemplateMode = 'template'; quantityPlanReset();
     }
     async function quantityLoadExcelJs() {
       if (!window.ExcelJS) await new Promise((resolve, reject) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js'; sc.onload = resolve; sc.onerror = () => reject(new Error('Excel reader failed to load')); document.head.appendChild(sc); });
@@ -3214,6 +3314,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     async function quantitySaveChecklistTemplate() {
       if (!quantityIsAdmin() || !quantityChecklistTemplateType) return;
+      if (quantityAiReview && quantityAiReview.type === quantityChecklistTemplateType && quantityAiReview.system === quantityChecklistTemplateSystem && !quantityAiReview.verified) { quantitySuccessToast('❌ Check the AI count on the plan, then press “I verified the count on the plan”.'); return; }
       const host = document.getElementById('quantityTemplateChecklistRows');
       const rows = host ? Array.from(host.children).filter(row => row.classList.contains('quantity-template-line')) : [];
       const checklist = rows.map(row => ({ description: String(row.querySelector('.quantity-template-description')?.value || '').trim(), takeoff: Math.max(0, Number(row.querySelector('.quantity-template-takeoff')?.value || 0)) })).filter(item => item.description);
