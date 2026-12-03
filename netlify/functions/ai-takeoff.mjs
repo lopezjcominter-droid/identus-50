@@ -29,6 +29,9 @@ Use the sheet legend/symbol list to name each symbol type. When a LEGEND SHEET i
 Reply ONLY with JSON: {"area_in_quarter": true|false, "items":[{"symbol":"legend name or short description","tag":"fixture tag if shown, e.g. F1","count":0}], "notes":"one short line"}.
 If the requested area is not inside this quarter: {"area_in_quarter": false, "items": [], "notes": ""}. Never guess counts you cannot see.`;
 
+const LOCATE = `
+LOCATE MODE: for every symbol you count, also give its position inside the REGION image as the symbol centre, x from 0 (left edge) to 1 (right edge) and y from 0 (top edge) to 1 (bottom edge), 3 decimals. One point per symbol. Reply ONLY with JSON: {"area_in_quarter": true|false, "items":[{"symbol":"legend name","tag":"tag if shown","points":[{"x":0.000,"y":0.000}]}], "notes":"one short line"}. The number of points is the count. Do not list a symbol you cannot point to.`;
+
 export default async (request) => {
   if (request.method !== 'POST') return json(405, { error: 'POST only' });
   if (!OPENAI_KEY) return json(503, { error: 'The AI assistant is not configured (' + AI_KEY_NAME + ').' });
@@ -71,8 +74,8 @@ export default async (request) => {
     }
     const [whole, quarter] = await Promise.all([image(paths[0], auth), image(paths[part], auth)]);
     const response = await fetch(`${AI_BASE}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(24000), headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(adaptPayload('chat/completions', {
-      model: MODEL, ...(/^(gpt-[6-9]|o\d)/.test(MODEL) ? { reasoning_effort: process.env.OPENAI_TAKEOFF_EFFORT || 'low', max_completion_tokens: 4000 } : { temperature: 0, seed: 50, max_tokens: 700 }), response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: [
+      model: MODEL, ...(/^(gpt-[6-9]|o\d)/.test(MODEL) ? { reasoning_effort: process.env.OPENAI_TAKEOFF_EFFORT || 'low', max_completion_tokens: input.locate ? 8000 : 4000 } : { temperature: 0, seed: 50, max_tokens: 700 }), response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: SYSTEM + (input.locate ? LOCATE : '') }, { role: 'user', content: [
         { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 500)}\nFirst image: whole sheet. Second image: the ${part <= 4 ? PART_NAME[part] + ' quarter' : `tile ${part - 4} of a 3x3 grid (left-to-right, top-to-bottom)`} — count only here.` },
         { type: 'image_url', image_url: { url: whole, detail: 'low' } },
         { type: 'image_url', image_url: { url: quarter, detail: 'high' } },
@@ -82,7 +85,7 @@ export default async (request) => {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`OpenAI ${response.status}: ${body?.error?.message || 'request failed'}`);
     let result = {}; try { result = JSON.parse(body.choices?.[0]?.message?.content || '{}'); } catch (_) {}
-    const items = (Array.isArray(result.items) ? result.items : []).map(i => ({ symbol: String(i.symbol || '').slice(0, 80), tag: String(i.tag || '').slice(0, 20), count: Math.max(0, Math.round(Number(i.count) || 0)) })).filter(i => i.count > 0);
+    const items = (Array.isArray(result.items) ? result.items : []).map(i => { const points = Array.isArray(i.points) ? i.points.map(q => ({ x: Math.min(1, Math.max(0, Number(q?.x) || 0)), y: Math.min(1, Math.max(0, Number(q?.y) || 0)) })).slice(0, 200) : []; return { symbol: String(i.symbol || '').slice(0, 80), tag: String(i.tag || '').slice(0, 20), count: input.locate ? points.length : Math.max(0, Math.round(Number(i.count) || 0)), ...(input.locate ? { points } : {}) }; }).filter(i => i.count > 0);
     return json(200, { part, areaInQuarter: result.area_in_quarter !== false, items, notes: String(result.notes || '').slice(0, 200) });
   } catch (error) {
     return json(500, { error: error.name === 'TimeoutError' ? 'The count took too long. Try again.' : error.message });
