@@ -2878,16 +2878,31 @@ Object.assign(APP_TRANSLATIONS.en, {
         prog(100, 'Done'); quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
     }
+    // Review groups per tab. Fire Alarm, Data, Trim-Out and Lighting count devices.
+    // Rough-In counts BOXES: every wall device (receptacle, switch, data outlet)
+    // needs a single-gang box, every ceiling light and smoke / fire alarm device a round box.
+    function quantityAiGroups(system) {
+      const label = c => (QUANTITY_AI_CATEGORIES.find(x => x[0] === c) || [c, c])[1];
+      if (system === 'Rough-In') return [
+        { key: 'single', label: 'Single-gang boxes (receptacles + switches + data)', cats: ['recept', 'switch', 'data'], test: d => /single[\s-]*gang/i.test(String(d)), newLine: '4X4 DEEP METAL BOX + SINGLE GANG RAISE COVER' },
+        { key: 'round', label: 'Round boxes (light fixtures + smoke / fire alarm)', cats: ['fixture', 'smoke'], test: d => /round box/i.test(String(d)), newLine: 'ROUND BOX' },
+        { key: 'junction', label: 'Junction boxes', cats: ['box'], test: d => /junction/i.test(String(d)), newLine: 'JUNCTION BOX' }
+      ];
+      return quantityAiSystemCats(system).map(c => ({ key: c, label: label(c), cats: [c], test: d => quantityAiCategory(d) === c, newLine: label(c) }));
+    }
+    const quantityAiSum = (map, cats) => cats.reduce((n, c) => n + (map[c] || 0), 0);
     function quantityAiRenderReview(totals, store) {
       const host = document.getElementById('quantityAiReview'); if (!host || !quantityAiReview) return;
       const lines = quantityAiChecklistRows(); const failed = totals.reduce((n, p) => n + p.failed, 0);
-      const rows = QUANTITY_AI_CATEGORIES.filter(([cat]) => quantityAiSystemCats(quantityAiReview.system).includes(cat)).map(([cat, label]) => {
-        const mine = lines.filter(l => l.cat === cat); const cur = mine.reduce((n, l) => n + (Number(l.input?.value) || 0), 0); const a = totals[0].t[cat] || 0, b = totals[1].t[cat] || 0;
+      const planCounts = quantityPlanCounts();
+      const rows = quantityAiGroups(quantityAiReview.system).map(g => {
+        const cat = g.key, label = g.label; const mine = lines.filter(l => g.test(l.desc)); const cur = mine.reduce((n, l) => n + (Number(l.input?.value) || 0), 0);
+        const a = quantityAiSum(totals[0].t, g.cats), b = quantityAiSum(totals[1].t, g.cats);
         if (!mine.length && !a && !b) return null;
-        const past = quantityAiCorrectionCount(store, cat); let state = '✅', note = 'Both readings match the checklist';
+        const past = g.cats.length === 1 ? quantityAiCorrectionCount(store, g.cats[0]) : 0; let state = '✅', note = 'Both readings match the checklist';
         if (!a && !b && cur) { state = '❌'; note = 'The AI found none'; } else if (a !== b) { state = '⚠️'; note = 'The two readings differ'; } else if (a !== cur) { state = '⚠️'; note = mine.length ? 'Differs from the checklist' : 'No checklist line for this'; }
         if (past >= 2 && state === '✅') { state = '⚠️'; note = `Corrected ${past} times before`; } else if (past >= 2) note += ` · corrected ${past} times before`;
-        const pl = quantityPlan?.markers?.length ? (quantityPlanCounts()[cat] || 0) : null;
+        const pl = quantityPlan?.markers?.length ? quantityAiSum(planCounts, g.cats) : null;
         if (pl !== null && pl !== cur && state === '✅') { state = '⚠️'; note = 'Plan markers differ from the checklist'; }
         quantityAiReview.rows[cat] = { ai: [a, b], cur };
         const btn = v => `<button type="button" class="btn btn-secondary" style="font-size:10px;padding:2px 6px;" ${mine.length === 1 ? `onclick="quantityAiUse('${cat}',${v})"` : 'disabled title="Needs exactly one checklist line for this item"'}>Use ${v}</button>`;
@@ -2900,18 +2915,22 @@ Object.assign(APP_TRANSLATIONS.en, {
     // checklist of its own (and no edits) gets exactly the lines that belong to it;
     // otherwise only empty lines are filled and missing items are added.
     function quantityPlanFill(system, keepLines) {
-      const counts = quantityPlanCounts(); const cats = quantityAiSystemCats(system); if (!cats.length) return;
+      const counts = quantityPlanCounts(); const groups = quantityAiGroups(system); if (!groups.length) return;
       const template = quantityStore().templates?.[quantityChecklistTemplateType];
       const own = system === 'Rough-In' || (Array.isArray(template?.systemDrawings?.[system]?.checklist) && template.systemDrawings[system].checklist.length);
       if (!own && !keepLines) quantityRenderChecklistTemplateRows([]);
-      QUANTITY_AI_CATEGORIES.forEach(([cat, label]) => {
-        if (!cats.includes(cat)) return; const n = counts[cat] || 0; if (!n) return; let lines = quantityAiChecklistRows().filter(l => l.cat === cat);
-        if (!lines.length) { quantityAddTemplateChecklistLine(); const rows = document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line'); const row = rows[rows.length - 1]; row.querySelector('.quantity-template-description').value = label; lines = quantityAiChecklistRows().filter(l => l.cat === cat); }
+      // Rough-In counts boxes: drop the generic empty device lines (Receptacles, Switches…) of the starter checklist.
+      if (system === 'Rough-In') document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line').forEach(row => { if (/^(receptacles?|switch(es)?|light fixtures?|smoke detectors?|data outlets?)$/i.test(String(row.querySelector('.quantity-template-description')?.value || '').trim()) && !(Number(row.querySelector('.quantity-template-takeoff')?.value) > 0)) row.remove(); });
+      quantityRenumberChecklistTemplateRows();
+      groups.forEach(g => {
+        const n = quantityAiSum(counts, g.cats); if (!n) return; let lines = quantityAiChecklistRows().filter(l => g.test(l.desc));
+        if (!lines.length) { quantityAddTemplateChecklistLine(); const rows = document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line'); const row = rows[rows.length - 1]; row.querySelector('.quantity-template-description').value = g.newLine; lines = quantityAiChecklistRows().filter(l => g.test(l.desc)); }
         if (lines.length === 1 && lines[0].input && !(Number(lines[0].input.value) > 0)) lines[0].input.value = String(n);
       });
     }
     function quantityAiUse(cat, value) {
-      const line = quantityAiChecklistRows().filter(l => l.cat === cat); if (line.length === 1 && line[0].input) { line[0].input.value = String(value); line[0].input.dispatchEvent(new Event('input', { bubbles: true })); }
+      const g = quantityAiGroups(quantityAiReview?.system || quantityChecklistTemplateSystem).find(x => x.key === cat); if (!g) return;
+      const line = quantityAiChecklistRows().filter(l => g.test(l.desc)); if (line.length === 1 && line[0].input) { line[0].input.value = String(value); line[0].input.dispatchEvent(new Event('input', { bubbles: true })); }
       const row = quantityAiReview?.rows?.[cat]; if (row) row.cur = value;
     }
     // Called on Save: stores where the final checklist disagrees with the AI.
@@ -2919,7 +2938,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const review = quantityAiReview; if (!review || review.type !== type || review.system !== system) return;
       const template = store.templates?.[type]; if (!template) return; const found = [];
       Object.entries(review.rows).forEach(([cat, r]) => {
-        const mine = checklist.filter(l => quantityAiCategory(l.description) === cat); if (!mine.length) return;
+        const g = quantityAiGroups(system).find(x => x.key === cat); const mine = g ? checklist.filter(l => g.test(l.description)) : []; if (!mine.length) return;
         const final = mine.reduce((n, l) => n + l.takeoff, 0);
         if (final !== r.ai[0] || final !== r.ai[1]) found.push({ cat, system, ai: r.ai, final, at: review.at });
       });
