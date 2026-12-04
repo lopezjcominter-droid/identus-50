@@ -207,7 +207,7 @@
   window.addEventListener('wheel', e => {
     // Drawings (one sheet): the plain mouse wheel zooms at the pointer. Multi-page documents keep wheel = scroll (Ctrl + wheel zooms).
     if (!(e.ctrlKey || pdf.numPages === 1)) return; e.preventDefault();
-    wheelF *= Math.exp(-e.deltaY * 0.01); wheelAt = [e.clientX, e.clientY];
+    wheelF *= Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.004)); wheelAt = [e.clientX, e.clientY];
     holder.style.transformOrigin = `${window.scrollX + e.clientX}px ${window.scrollY + e.clientY}px`; holder.style.transform = `scale(${Math.min(MAX_ZOOM / zoom, Math.max(MIN_ZOOM / zoom, wheelF))})`;
     clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => { const f = Math.min(MAX_ZOOM / zoom, Math.max(MIN_ZOOM / zoom, wheelF)); wheelF = 1; holder.style.transform = ''; holder.style.transformOrigin = '0 0'; rezoomAt(f, wheelAt[0], wheelAt[1]); }, 180);
