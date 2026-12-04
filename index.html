@@ -2857,7 +2857,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (system === 'Rough-In') list = [...new Set([...QUANTITY_RI_DEFAULTS, ...list])]; return list.slice(0, 30);
     }
     function quantityAiLine(system, item, catalog) {
-      const name = `${item.symbol || ''}${item.tag ? ' ' + item.tag : ''}`.trim(); const nk = quantityAiNorm(name);
+      const sym = String(item.symbol || '').trim(), tg = String(item.tag || '').trim(); const name = (tg && !quantityAiNorm(sym).split(' ').includes(quantityAiNorm(tg)) && !quantityAiNorm(sym).endsWith(quantityAiNorm(tg)) ? `${sym} ${tg}` : sym).trim(); const nk = quantityAiNorm(name);
       if (system === 'Rough-In' && /load\W*center|panel/i.test(name)) { const amps = (name.match(/(\d{2,3})\s*A\b/i) || [])[1]; return amps ? `${amps}A 1PH - 208/120V 3W MLO LOADCENTER` : 'LOADCENTER (VERIFY AMPS)'; }
       const hit = catalog.find(c => quantityAiNorm(c) === nk); if (hit) return hit;
       if (system === 'Rough-In') {
