@@ -17,7 +17,10 @@
   .grp { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-left: 1px solid #475569; }
   .grp i { font-style: normal; font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: .04em; }
   .meas-line { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
-  .meas-lbl { position: absolute; z-index: 3; transform: translate(-50%, -130%); background: #DC2626; color: #fff; font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 6px; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .meas-lbl { cursor: pointer; pointer-events: auto !important; position: absolute; z-index: 3; transform: translate(-50%, -130%); background: #DC2626; color: #fff; font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 6px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .meas-lbl.sel { background: #B45309; outline: 2px solid #FCD34D; }
+  .meas-lbl b { margin-left: 8px; padding: 0 4px; border-radius: 4px; background: rgba(255,255,255,.25); }
+  #loupe { position: fixed; z-index: 6; width: 150px; height: 150px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 4px 16px rgba(0,0,0,.5); pointer-events: none; display: none; }
   .meas-dot { position: absolute; z-index: 3; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #DC2626; border: 2px solid #fff; pointer-events: none; }
   #scaleLbl { font-size: 11px; color: #FCD34D; }
   #zoomLabel { font-size: 12px; min-width: 42px; text-align: center; }
@@ -197,7 +200,7 @@
   $('pageInput').onchange = e => go(Number(e.target.value) || 1);
 
   // Zoom keeping the point under the fingers (or the screen center) in place.
-  const MAX_ZOOM = 12, MIN_ZOOM = 0.4;
+  const MAX_ZOOM = 16, MIN_ZOOM = 0.4;
   const rezoomAt = (f, cx = window.innerWidth / 2, cy = window.innerHeight / 2) => {
     const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * f)); f = next / zoom; if (Math.abs(f - 1) < 0.01) return;
     const px = window.scrollX + cx, py = window.scrollY + cy - 70;
@@ -238,12 +241,12 @@
   // Mouse: drag the sheet with the hand to move around (touch keeps its own scrolling).
   let hand = null, tool = 'hand';
   const TOOLS = { hand: 'toolHand', cross: 'toolCross', ruler: 'toolRuler', calib: 'toolCalib' }, CURSOR = { hand: 'grab', cross: 'crosshair', ruler: 'crosshair', calib: 'crosshair', none: 'default' };
-  const setTool = t => { tool = t; cancelPending(); Object.entries(TOOLS).forEach(([k, id]) => $(id).classList.toggle('on', t === k)); holder.style.cursor = CURSOR[t] || 'default'; if (t !== 'cross') { $('chx').style.display = $('chy').style.display = 'none'; } };
+  const setTool = t => { tool = t; cancelPending(); try { loupe.style.display = 'none'; } catch (_) {} Object.entries(TOOLS).forEach(([k, id]) => $(id).classList.toggle('on', t === k)); holder.style.cursor = CURSOR[t] || 'default'; if (t !== 'cross') { $('chx').style.display = $('chy').style.display = 'none'; } };
   Object.entries(TOOLS).forEach(([k, id]) => { $(id).onclick = () => setTool(tool === k ? 'none' : k); });
   holder.addEventListener('pointermove', e => { if (!['cross', 'ruler', 'calib'].includes(tool) || e.pointerType !== 'mouse') return; $('chx').style.display = $('chy').style.display = 'block'; $('chx').style.top = `${e.clientY}px`; $('chy').style.left = `${e.clientX}px`; });
   holder.addEventListener('pointerleave', () => { $('chx').style.display = $('chy').style.display = 'none'; });
-  holder.addEventListener('pointerdown', e => { if (tool !== 'hand' || e.pointerType !== 'mouse' || e.button !== 0) return; hand = { x: e.clientX, y: e.clientY, sx: window.scrollX, sy: window.scrollY }; holder.setPointerCapture(e.pointerId); holder.style.cursor = 'grabbing'; e.preventDefault(); });
-  holder.addEventListener('pointermove', e => { if (!hand) return; window.scrollTo(hand.sx - (e.clientX - hand.x), hand.sy - (e.clientY - hand.y)); });
+  holder.addEventListener('pointerdown', e => { if (tool !== 'hand' || e.pointerType !== 'mouse' || e.button !== 0) return; hand = { x: e.clientX, y: e.clientY, sx: window.scrollX, sy: window.scrollY, id: e.pointerId, moved: false }; });
+  holder.addEventListener('pointermove', e => { if (!hand) return; if (!hand.moved) { if (Math.abs(e.clientX - hand.x) + Math.abs(e.clientY - hand.y) < 4) return; hand.moved = true; try { holder.setPointerCapture(hand.id); } catch (_) {} holder.style.cursor = 'grabbing'; } window.scrollTo(hand.sx - (e.clientX - hand.x), hand.sy - (e.clientY - hand.y)); });
   const dropHand = () => { hand = null; holder.style.cursor = CURSOR[tool] || 'default'; scheduleDetail(); };
   holder.addEventListener('pointerup', dropHand); holder.addEventListener('pointercancel', dropHand); holder.style.cursor = 'grab';
 
@@ -266,16 +269,28 @@
   const pageAt = (x, y) => boxes.find(b => { const r = b.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
   const frac = (box, x, y) => { const r = box.getBoundingClientRect(); return [(x - r.left) / r.width, (y - r.top) / r.height]; };
   const ptsBetween = (box, a, b) => { const ratio = sizes[boxes.indexOf(box)]; return Math.hypot((b[0] - a[0]) * base.width, (b[1] - a[1]) * base.width * ratio); };
-  let pending = null; const drawn = [];
-  function makeLine(box) { const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'meas-line'); svg.setAttribute('viewBox', '0 0 1 1'); svg.setAttribute('preserveAspectRatio', 'none'); const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line'); ln.setAttribute('stroke', '#DC2626'); ln.setAttribute('stroke-width', '2'); ln.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(ln); box.appendChild(svg); return ln; }
+  let pending = null, mid = 0, selected = 0; const drawn = [];
+  function makeLine(box) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'meas-line'); svg.setAttribute('viewBox', '0 0 1 1'); svg.setAttribute('preserveAspectRatio', 'none');
+    const mk = (stroke, w) => { const l = document.createElementNS('http://www.w3.org/2000/svg', 'line'); l.setAttribute('stroke', stroke); l.setAttribute('stroke-width', w); l.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(l); return l; };
+    const hit = mk('transparent', '14'); hit.style.pointerEvents = 'stroke'; hit.style.cursor = 'pointer'; hit.setAttribute('class', 'meas-hit'); const ln = mk('#DC2626', '2'); ln._hit = hit; box.appendChild(svg); return ln;
+  }
   const dot = (box, f) => { const d = document.createElement('div'); d.className = 'meas-dot'; d.style.left = `${f[0] * 100}%`; d.style.top = `${f[1] * 100}%`; box.appendChild(d); return d; };
   const lbl = (box, f, text) => { const d = document.createElement('div'); d.className = 'meas-lbl'; d.style.left = `${f[0] * 100}%`; d.style.top = `${f[1] * 100}%`; d.textContent = text; box.appendChild(d); return d; };
-  const setLine = (ln, a, b) => { ln.setAttribute('x1', a[0]); ln.setAttribute('y1', a[1]); ln.setAttribute('x2', b[0]); ln.setAttribute('y2', b[1]); };
+  const setLine = (ln, a, b) => { [ln, ln._hit].forEach(l => { if (!l) return; l.setAttribute('x1', a[0]); l.setAttribute('y1', a[1]); l.setAttribute('x2', b[0]); l.setAttribute('y2', b[1]); }); };
   function cancelPending() { if (pending) { pending.els.forEach(el => el.remove()); pending = null; } }
-  function clearMeasures() { cancelPending(); drawn.splice(0).forEach(g => g.forEach(el => el.remove())); }
+  function clearMeasures() { cancelPending(); drawn.splice(0).forEach(g => g.els.forEach(el => el.remove())); selected = 0; }
+  function selectMeasure(id) {
+    selected = id; drawn.forEach(g => { g.label.classList.toggle('sel', g.id === id); g.label.innerHTML = `${g.text}${g.id === id ? ' <b data-del="' + g.id + '" title="Delete this measurement">✖</b>' : ''}`; });
+  }
+  function deleteMeasure(id) { const i = drawn.findIndex(g => g.id === id); if (i < 0) return; drawn[i].els.forEach(el => el.remove()); drawn.splice(i, 1); selected = 0; }
   $('measClear').onclick = clearMeasures;
-  window.addEventListener('keydown', e => { if (e.key === 'Escape') cancelPending(); });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') { cancelPending(); selectMeasure(0); } else if ((e.key === 'Delete' || e.key === 'Backspace') && selected && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) { e.preventDefault(); deleteMeasure(selected); } });
   holder.addEventListener('click', e => {
+    const del = e.target.closest?.('[data-del]'); if (del) { deleteMeasure(+del.dataset.del); return; }
+    const hitEl = e.target.closest?.('[data-m]') || (e.target.classList?.contains('meas-hit') ? e.target : null); const hitId = hitEl ? +hitEl.dataset.m : 0;
+    if (hitId && !pending) { selectMeasure(selected === hitId ? 0 : hitId); return; }
+    if (selected) selectMeasure(0);
     if (tool !== 'ruler' && tool !== 'calib') return; const box = pageAt(e.clientX, e.clientY); if (!box) return; const f = frac(box, e.clientX, e.clientY);
     if (!pending || pending.box !== box) { cancelPending(); const ln = makeLine(box); setLine(ln, f, f); pending = { box, a: f, ln, els: [ln.ownerSVGElement, dot(box, f)], live: null }; return; }
     const a = pending.a, b = f, pts = ptsBetween(box, a, b); const live = pending.live; live?.remove(); const els = [...pending.els.filter(el => el !== live), dot(box, b)]; pending = null;
@@ -286,13 +301,30 @@
       ftPerPt = v.ft / pts; metric = v.metric; try { localStorage.setItem(SCALE_KEY, JSON.stringify({ ftPerPt, metric })); } catch (_) {} showScale(); setTool('ruler'); return;
     }
     const text = ftPerPt ? fmtLen(pts * ftPerPt) : `${(pts / 72).toFixed(2)} in on paper · not calibrated`;
-    drawn.push([...els, lbl(box, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], text)]);
+    const label = lbl(box, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], text); const id = ++mid; const group = { id, text, label, els: [...els, label] };
+    [label, ...els.filter(el => el.classList?.contains('meas-dot'))].forEach(el => { el.dataset.m = id; }); const hl = els.find(el => el.tagName === 'svg')?.querySelector('.meas-hit'); if (hl) hl.dataset.m = id;
+    drawn.push(group);
   });
   holder.addEventListener('pointermove', e => {
     if (!pending || (tool !== 'ruler' && tool !== 'calib')) return; const f = frac(pending.box, e.clientX, e.clientY); setLine(pending.ln, pending.a, f);
     if (!pending.live) pending.live = lbl(pending.box, f, ''); pending.live.style.left = `${f[0] * 100}%`; pending.live.style.top = `${f[1] * 100}%`;
     const pts = ptsBetween(pending.box, pending.a, f); pending.live.textContent = ftPerPt && tool === 'ruler' ? fmtLen(pts * ftPerPt) : `${(pts / 72).toFixed(2)} in on paper`;
     if (!pending.els.includes(pending.live)) pending.els.push(pending.live);
+  });
+
+
+  // Loupe: while placing a point with the ruler or calibrate, a small magnified circle shows the spot under the pointer.
+  const LP = 150, SRC = 50; const loupe = document.createElement('canvas'); loupe.id = 'loupe'; loupe.width = LP * 2; loupe.height = LP * 2; document.body.appendChild(loupe);
+  const hideLoupe = () => { loupe.style.display = 'none'; };
+  holder.addEventListener('pointerleave', hideLoupe);
+  holder.addEventListener('pointermove', e => {
+    if ((tool !== 'ruler' && tool !== 'calib') || e.pointerType !== 'mouse') { hideLoupe(); return; }
+    const box = pageAt(e.clientX, e.clientY); if (!box) { hideLoupe(); return; }
+    const ctx = loupe.getContext('2d'), W = loupe.width, half = SRC / 2; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, W);
+    [box.querySelector('canvas.base'), box.querySelector('canvas.detail')].forEach(cv => { if (!cv) return; const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return; const kx = cv.width / r.width, ky = cv.height / r.height; try { ctx.drawImage(cv, (e.clientX - half - r.left) * kx, (e.clientY - half - r.top) * ky, SRC * kx, SRC * ky, 0, 0, W, W); } catch (_) {} });
+    ctx.strokeStyle = 'rgba(220,38,38,.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, W); ctx.moveTo(0, W / 2); ctx.lineTo(W, W / 2); ctx.stroke();
+    let lx = e.clientX + 30, ly = e.clientY - LP - 30; if (lx + LP > window.innerWidth) lx = e.clientX - LP - 30; if (ly < 70) ly = e.clientY + 30;
+    loupe.style.left = `${lx}px`; loupe.style.top = `${ly}px`; loupe.style.display = 'block';
   });
 
   boxes[citedPage - 1].dataset.near = '1';
