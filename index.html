@@ -2858,6 +2858,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function quantityAiLine(system, item, catalog) {
       const name = `${item.symbol || ''}${item.tag ? ' ' + item.tag : ''}`.trim(); const nk = quantityAiNorm(name);
+      if (system === 'Rough-In' && /load\W*center|panel/i.test(name)) { const amps = (name.match(/(\d{2,3})\s*A\b/i) || [])[1]; return amps ? `${amps}A 1PH - 208/120V 3W MLO LOADCENTER` : 'LOADCENTER (VERIFY AMPS)'; }
       const hit = catalog.find(c => quantityAiNorm(c) === nk); if (hit) return hit;
       if (system === 'Rough-In') {
         const D = QUANTITY_RI_DEFAULTS; const fb = /double|2\W*gang/i.test(name) ? D[1] : /3\W*gang|triple/i.test(name) ? D[2] : /4\W*gang|quad/i.test(name) ? D[3] : /fan/i.test(name) ? D[5] : /pancake/i.test(name) ? D[6] : /load\W*center|panel/i.test(name) ? D[7] : /round|octagon|ceiling|smoke|detector/i.test(name) ? D[4] : /ev charger/i.test(name) ? D[9] : /weatherproof|\bWP\b/i.test(name) ? D[10] : /single|gang|box|recept|switch|outlet|data/i.test(name) ? D[0] : '';
@@ -2869,7 +2870,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     // What the AI is asked to count depends on the tab of the checklist that is open.
     function quantityAiTabContext(system) {
       const map = {
-        'Rough-In': 'ROUGH-IN takeoff: count BOXES, not devices. One box per location: wall devices (receptacles, switches, dimmers, data outlets, horn/strobes) sharing one location are ONE multi-gang box (2 devices side by side = DOUBLE GANG, 3 = 3-GANG, 4 = 4-GANG, a lone device = SINGLE GANG); ceiling lights, smoke / CO / heat detectors = ROUND BOX; ceiling fans = FAN RATED JUNCTION BOX; wall lights = PANCAKE BOX; electrical panel = LOADCENTER; fire alarm water-flow / valve / control module connections = SINGLE GANG (FA MODULE).',
+        'Rough-In': 'ROUGH-IN takeoff: count BOXES, not devices. One box per location: wall devices (receptacles, switches, dimmers, data outlets, horn/strobes) sharing one location are ONE multi-gang box (2 devices side by side = DOUBLE GANG, 3 = 3-GANG, 4 = 4-GANG, a lone device = SINGLE GANG); ceiling lights, smoke / CO / heat detectors = ROUND BOX; ceiling fans = FAN RATED JUNCTION BOX; wall lights = PANCAKE BOX; electrical panel = LOADCENTER; fire alarm water-flow / valve / control module connections = SINGLE GANG (FA MODULE). For the electrical panel read the amperage from the panel schedule or the panel label on the sheet and write it as "<amps>A 1PH - 208/120V 3W MLO LOADCENTER"; never guess it: if the amperage is not readable write "LOADCENTER (VERIFY AMPS)".',
         'Trim-Out': 'TRIM-OUT takeoff. Count the devices that receive trim and cover plates: receptacles (GFCI, USB, dedicated), switches and dimmers, light fixtures, ceiling fans, smoke detectors. Name each symbol as in the legend.',
         'Fire Alarm': 'FIRE ALARM takeoff. Count ONLY fire alarm and life-safety devices: smoke, heat and CO detectors, smoke alarm + strobe, horn / strobes, pull stations. Ignore everything else.',
         Data: 'DATA takeoff. Count ONLY data / telecom / communication outlets and their boxes. Ignore everything else.',
@@ -2898,7 +2899,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const session = (await sbClient.auth.getSession()).data.session; const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY };
         const hints = quantityAiHints(store);
         prog(45, 'Counting symbols — two independent readings…'); let doneCalls = 0; const totalCalls = regions.length * 2;
-        const catalog = quantityAiCatalog(system);
+        const catalog = quantityAiCatalog(system).filter(c => !/LOADCENTER/.test(c));
         const request = `${quantityAiTabContext(system)}${catalog.length ? ` In the field "symbol" write the standard line name EXACTLY as one of: ${catalog.map(c => `"${c}"`).join('; ')}. Use another name only if none fits (then name it from the legend in the same style).` : ''}${hints ? ' ' + hints : ''}`;
         const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { doneCalls++; prog(45 + 50 * doneCalls / totalCalls, `Counting symbols — two independent readings (${doneCalls}/${totalCalls})…`); });
         const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
