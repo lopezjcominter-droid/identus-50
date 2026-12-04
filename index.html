@@ -2676,6 +2676,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     let quantityChecklistTemplateSystem = 'Rough-In';
     function quantityOpenChecklistTemplate(type, system) {
       if (!quantityIsAdmin()) return;
+      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); } catch (_) {}
       quantityChecklistTemplateType = String(type || '').trim().toUpperCase();
       quantityChecklistTemplateSystem = QUANTITY_SYSTEMS.includes(system) ? system : 'Rough-In';
       quantityChecklistTemplateMode = 'template';
@@ -2693,7 +2694,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       document.getElementById('quantityChecklistTemplateTitle').textContent = `${quantityChecklistTemplateType} · ${tplSystem} Takeoff Checklist`;
       document.getElementById('quantityChecklistTemplateSubtitle').textContent = 'These standard lines and quantities will be used by assigned units.';
       content.innerHTML = `<div style="font-size:12px;color:#475569;margin-bottom:10px;">Add or edit the standard checklist for this model. Saving can update every assigned unit, while units with a custom checklist remain unchanged.</div><div id="quantityTemplateChecklistRows" style="display:flex;flex-direction:column;gap:8px;"></div><div style="font-size:11px;color:#64748B;margin-top:10px;">Installed marks are reset for units receiving the changed checklist; previous revisions remain in history.</div>`;
-      const rows = quantityModelSystemChecklist(template, tplSystem);
+      const draftRows = quantityChecklistDrafts[`${quantityChecklistTemplateType}|${tplSystem}`];
+      const rows = draftRows || quantityModelSystemChecklist(template, tplSystem);
       quantityRenderChecklistTemplateRows(rows);
       const systemPicker = document.createElement('div');
       systemPicker.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
@@ -2728,7 +2730,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const apprBar = document.createElement('div'); apprBar.id = 'quantityApprovalStatus'; apprBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;padding:6px 10px;border:1px solid #E2E8F0;border-radius:8px;background:#F8FAFC;font-size:12px;'; content.prepend(apprBar); setTimeout(quantityRefreshApprovalUi, 0);
       const aiHost = document.createElement('div'); aiHost.id = 'quantityAiReview'; aiHost.style.cssText = 'margin-bottom:10px;'; excelBar.after(aiHost); const tagHost = document.createElement('div'); tagHost.id = 'quantityAiTags'; excelBar.after(tagHost); const legendHost = document.createElement('div'); legendHost.id = 'quantityAiLegend'; legendHost.style.cssText = 'margin-bottom:8px;'; excelBar.after(legendHost); quantityAiLegendRefresh(); quantityAiReview = null; quantityAiTags = null; quantityAiLastTotals = null; quantityPlan = null;
       modal.style.display = 'flex';
-      quantityPlanMount(quantityModelSystemDrawing(template, tplSystem));
+      quantityPlanMount(quantityModelSystemDrawing(template, tplSystem)); quantityAiRestore(quantityChecklistTemplateType, tplSystem);
     }
     // ---- AI count check -------------------------------------------------
     // The AI counts the model drawing twice (4 sheet quarters each). The result
@@ -2872,14 +2874,14 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
         quantityAiReview = { type, system, rows: {}, at: new Date().toISOString(), verified: false }; quantityAiLastTotals = totals;
         const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiCategory(`${it.symbol} ${it.tag || ''}`); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
-        quantityPlanSetMarkers(markers); quantityPlanFill(); quantityPlanVerifyButton();
+        quantityPlanSetMarkers(markers); quantityAiCache[type] = { markers: quantityPlan.markers, totals, at: quantityAiReview.at, verified: false }; quantityPlan.hidden = quantityPlanDefaultHidden(system); quantityPlanFill(system, false); quantityPlanRenderMarks(); quantityPlanVerifyButton();
         prog(100, 'Done'); quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
     }
     function quantityAiRenderReview(totals, store) {
       const host = document.getElementById('quantityAiReview'); if (!host || !quantityAiReview) return;
       const lines = quantityAiChecklistRows(); const failed = totals.reduce((n, p) => n + p.failed, 0);
-      const rows = QUANTITY_AI_CATEGORIES.map(([cat, label]) => {
+      const rows = QUANTITY_AI_CATEGORIES.filter(([cat]) => quantityAiSystemCats(quantityAiReview.system).includes(cat)).map(([cat, label]) => {
         const mine = lines.filter(l => l.cat === cat); const cur = mine.reduce((n, l) => n + (Number(l.input?.value) || 0), 0); const a = totals[0].t[cat] || 0, b = totals[1].t[cat] || 0;
         if (!mine.length && !a && !b) return null;
         const past = quantityAiCorrectionCount(store, cat); let state = '✅', note = 'Both readings match the checklist';
@@ -2894,11 +2896,16 @@ Object.assign(APP_TRANSLATIONS.en, {
       }).filter(Boolean).join('');
       host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="font-weight:700;color:#1E3A8A;margin-bottom:6px;">🎯 AI count check · ${officialFinalEscape(quantityAiReview.type)} / ${officialFinalEscape(quantityAiReview.system)}</div>${failed ? `<div style="font-size:12px;color:#B45309;margin-bottom:6px;">⚠️ ${failed} sheet regions could not be read; totals may be low.</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="text-align:left;color:#475569;"><th></th><th style="padding:4px 6px;">Item</th><th style="padding:4px 6px;">AI #1</th><th style="padding:4px 6px;">AI #2</th><th style="padding:4px 6px;">Plan</th><th style="padding:4px 6px;">Checklist</th><th style="padding:4px 6px;">Note</th><th></th></tr>${rows || '<tr><td colspan="8" style="padding:6px;color:#64748B;">No countable symbols found.</td></tr>'}</table><div style="font-size:11px;color:#64748B;margin-top:6px;">AI counts are a draft. Nothing changes until you edit the lines and press <strong>Save checklist</strong>; your corrections teach the next reading.</div></div>`;
     }
-    // Draft the checklist from the markers: empty lines get the count, missing items get a new line.
-    function quantityPlanFill() {
-      const counts = quantityPlanCounts();
+    // Draft the checklist of the open tab from the markers. A tab that has no saved
+    // checklist of its own (and no edits) gets exactly the lines that belong to it;
+    // otherwise only empty lines are filled and missing items are added.
+    function quantityPlanFill(system, keepLines) {
+      const counts = quantityPlanCounts(); const cats = quantityAiSystemCats(system); if (!cats.length) return;
+      const template = quantityStore().templates?.[quantityChecklistTemplateType];
+      const own = system === 'Rough-In' || (Array.isArray(template?.systemDrawings?.[system]?.checklist) && template.systemDrawings[system].checklist.length);
+      if (!own && !keepLines) quantityRenderChecklistTemplateRows([]);
       QUANTITY_AI_CATEGORIES.forEach(([cat, label]) => {
-        const n = counts[cat] || 0; if (!n) return; let lines = quantityAiChecklistRows().filter(l => l.cat === cat);
+        if (!cats.includes(cat)) return; const n = counts[cat] || 0; if (!n) return; let lines = quantityAiChecklistRows().filter(l => l.cat === cat);
         if (!lines.length) { quantityAddTemplateChecklistLine(); const rows = document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line'); const row = rows[rows.length - 1]; row.querySelector('.quantity-template-description').value = label; lines = quantityAiChecklistRows().filter(l => l.cat === cat); }
         if (lines.length === 1 && lines[0].input && !(Number(lines[0].input.value) > 0)) lines[0].input.value = String(n);
       });
@@ -2969,7 +2976,17 @@ Object.assign(APP_TRANSLATIONS.en, {
     // (or back in), pick "Add" to place a missed one. The marker totals feed
     // the review table, and Save is blocked until the count is verified.
     const QUANTITY_AI_COLORS = { recept: '#DC2626', switch: '#2563EB', box: '#7C3AED', smoke: '#EA580C', data: '#0891B2', fixture: '#16A34A' };
-    let quantityPlan = null, quantityAiLastTotals = null;
+    let quantityPlan = null, quantityAiLastTotals = null; const quantityChecklistDrafts = {}, quantityAiCache = {};
+    // Which AI categories belong on each tab of the model checklist.
+    const QUANTITY_AI_SYSTEM_CATS = { 'Rough-In': ['recept', 'switch', 'fixture', 'smoke', 'data', 'box'], 'Trim-Out': ['recept', 'switch', 'fixture', 'smoke', 'data'], 'Fire Alarm': ['smoke'], Data: ['data'], Lighting: ['fixture', 'switch'] };
+    const quantityAiSystemCats = system => QUANTITY_AI_SYSTEM_CATS[system] || [];
+    function quantityPlanDefaultHidden(system) { const h = {}; QUANTITY_AI_CATEGORIES.forEach(([c]) => { if (!quantityAiSystemCats(system).includes(c)) h[c] = true; }); return h; }
+    function quantityAiRestore(type, system) {
+      const c = quantityAiCache[type]; if (!c || !quantityPlan) return;
+      quantityPlan.markers = c.markers; quantityPlan.hidden = quantityPlanDefaultHidden(system);
+      quantityAiReview = { type, system, rows: {}, at: c.at, verified: c.verified }; quantityAiLastTotals = c.totals;
+      quantityPlanFill(system, !!quantityChecklistDrafts[`${type}|${system}`]); quantityPlanRenderMarks(); quantityPlanVerifyButton(); quantityAiRenderReview(c.totals, quantityStore());
+    }
     function quantityPlanReset() {
       quantityPlan = null;
       const content = document.getElementById('quantityChecklistTemplateContent'); const box = content?.closest('.quantity-modal');
@@ -2994,6 +3011,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityPlanRenderMarks() {
       const p = quantityPlan, host = document.getElementById('quantityPlanMarks'); if (!p || !host) return;
       host.innerHTML = p.markers.filter(m => !p.hidden[m.cat]).map(m => `<div data-mk="${m.id}" title="${officialFinalEscape(m.cat)}${m.manual ? ' (added)' : ''} — tap to ${m.on ? 'remove' : 'restore'}" style="position:absolute;left:${m.x * p.w}px;top:${m.y * p.h}px;width:var(--mk);height:var(--mk);margin:calc(var(--mk)/-2) 0 0 calc(var(--mk)/-2);border-radius:50%;box-sizing:border-box;border:calc(var(--mk)/6) ${m.on ? 'solid' : 'dashed'} ${m.on ? QUANTITY_AI_COLORS[m.cat] || '#111' : '#64748B'};background:${m.on ? (QUANTITY_AI_COLORS[m.cat] || '#111') + '33' : 'transparent'};opacity:${m.on ? 1 : 0.55};cursor:pointer;"></div>`).join('');
+      const cache = quantityAiCache[quantityChecklistTemplateType]; if (cache) cache.markers = p.markers;
       const counts = quantityPlanCounts(); const legend = document.getElementById('quantityPlanLegend');
       if (legend) legend.innerHTML = QUANTITY_AI_CATEGORIES.filter(([cat]) => p.markers.some(m => m.cat === cat)).map(([cat, label]) => `<button type="button" onclick="quantityPlanToggleCat('${cat}')" title="Show / hide" style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid #CBD5E1;border-radius:999px;background:${p.hidden[cat] ? '#F1F5F9' : '#fff'};font-size:11px;cursor:pointer;opacity:${p.hidden[cat] ? 0.5 : 1};"><span style="width:9px;height:9px;border-radius:50%;background:${QUANTITY_AI_COLORS[cat]};"></span>${officialFinalEscape(label)} <strong>${counts[cat] || 0}</strong></button>`).join('');
       if (quantityAiLastTotals && quantityAiReview) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
@@ -3003,7 +3021,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!quantityPlan) return; quantityPlan.markers = markers.map((m, i) => ({ id: i + 1, on: true, manual: false, ...m })); quantityPlan.hidden = {}; quantityPlanRenderMarks();
     }
     function quantityPlanVerify() {
-      if (!quantityAiReview) return; quantityAiReview.verified = !quantityAiReview.verified; quantityPlanVerifyButton(); if (quantityAiLastTotals) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
+      if (!quantityAiReview) return; quantityAiReview.verified = !quantityAiReview.verified; if (quantityAiCache[quantityChecklistTemplateType]) quantityAiCache[quantityChecklistTemplateType].verified = quantityAiReview.verified; quantityPlanVerifyButton(); if (quantityAiLastTotals) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
     }
     function quantityPlanVerifyButton() {
       const b = document.getElementById('quantityPlanVerify'); if (!b) return; const r = quantityAiReview; b.style.display = r ? '' : 'none';
@@ -3136,7 +3154,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function quantityCloseChecklistTemplate() {
       const modal = document.getElementById('quantityChecklistTemplateModal'); if (modal) modal.style.display = 'none';
-      quantityChecklistTemplateType = ''; quantityChecklistTemplateMode = 'template'; quantityPlanReset();
+      quantityChecklistTemplateType = ''; quantityChecklistTemplateMode = 'template'; Object.keys(quantityChecklistDrafts).forEach(k => delete quantityChecklistDrafts[k]); quantityPlanReset();
     }
     async function quantityLoadExcelJs() {
       if (!window.ExcelJS) await new Promise((resolve, reject) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js'; sc.onload = resolve; sc.onerror = () => reject(new Error('Excel reader failed to load')); document.head.appendChild(sc); });
