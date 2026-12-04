@@ -2695,7 +2695,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       document.getElementById('quantityChecklistTemplateSubtitle').textContent = 'These standard lines and quantities will be used by assigned units.';
       content.innerHTML = `<div style="font-size:12px;color:#475569;margin-bottom:10px;">Add or edit the standard checklist for this model. Saving can update every assigned unit, while units with a custom checklist remain unchanged.</div><div id="quantityTemplateChecklistRows" style="display:flex;flex-direction:column;gap:8px;"></div><div style="font-size:11px;color:#64748B;margin-top:10px;">Installed marks are reset for units receiving the changed checklist; previous revisions remain in history.</div>`;
       const draftRows = quantityChecklistDrafts[`${quantityChecklistTemplateType}|${tplSystem}`];
-      const rows = draftRows || quantityModelSystemChecklist(template, tplSystem);
+      let rows = draftRows || quantityModelSystemChecklist(template, tplSystem);
+      if (!draftRows && !rows.some(l => Number(l?.takeoff) > 0)) rows = []; // nothing written yet: start empty, the AI count fills it
       quantityRenderChecklistTemplateRows(rows);
       const systemPicker = document.createElement('div');
       systemPicker.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
@@ -2884,7 +2885,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiCategory(`${i.symbol} ${i.tag || ''}`); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
         if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
         quantityAiReview = { type, system, rows: {}, at: new Date().toISOString(), verified: false }; quantityAiLastTotals = totals;
-        const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiCategory(`${it.symbol} ${it.tag || ''}`); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
+        const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiCategory(`${it.symbol} ${it.tag || ''}`); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, symbol: `${it.symbol || ''}${it.tag ? ' ' + it.tag : ''}`.trim(), x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
         quantityPlanSetMarkers(markers); quantityAiCache[`${type}|${system}`] = { markers: quantityPlan.markers, totals, at: quantityAiReview.at, verified: false }; quantityPlan.hidden = quantityPlanDefaultHidden(system); quantityPlanFill(system, false); quantityPlanRenderMarks(); quantityPlanVerifyButton();
         prog(100, 'Done'); quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
@@ -2922,22 +2923,15 @@ Object.assign(APP_TRANSLATIONS.en, {
       }).filter(Boolean).join('');
       host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="font-weight:700;color:#1E3A8A;margin-bottom:6px;">🎯 AI count check · ${officialFinalEscape(quantityAiReview.type)} / ${officialFinalEscape(quantityAiReview.system)}</div>${failed ? `<div style="font-size:12px;color:#B45309;margin-bottom:6px;">⚠️ ${failed} sheet regions could not be read; totals may be low.</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="text-align:left;color:#475569;"><th></th><th style="padding:4px 6px;">Item</th><th style="padding:4px 6px;">AI #1</th><th style="padding:4px 6px;">AI #2</th><th style="padding:4px 6px;">Plan</th><th style="padding:4px 6px;">Checklist</th><th style="padding:4px 6px;">Note</th><th></th></tr>${rows || '<tr><td colspan="8" style="padding:6px;color:#64748B;">No countable symbols found.</td></tr>'}</table><div style="font-size:11px;color:#64748B;margin-top:6px;">AI counts are a draft. Nothing changes until you edit the lines and press <strong>Save checklist</strong>; your corrections teach the next reading.</div></div>`;
     }
-    // Draft the checklist of the open tab from the markers. A tab that has no saved
-    // checklist of its own (and no edits) gets exactly the lines that belong to it;
-    // otherwise only empty lines are filled and missing items are added.
-    function quantityPlanFill(system, keepLines) {
-      const counts = quantityPlanCounts(); const groups = quantityAiGroups(system); if (!groups.length) return;
-      const template = quantityStore().templates?.[quantityChecklistTemplateType];
-      const own = system === 'Rough-In' || (Array.isArray(template?.systemDrawings?.[system]?.checklist) && template.systemDrawings[system].checklist.length);
-      if (!own && !keepLines) quantityRenderChecklistTemplateRows([]);
-      // Rough-In counts boxes: drop the generic empty device lines (Receptacles, Switches…) of the starter checklist.
-      if (system === 'Rough-In') document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line').forEach(row => { if (/^(receptacles?|switch(es)?|light fixtures?|smoke detectors?|data outlets?)$/i.test(String(row.querySelector('.quantity-template-description')?.value || '').trim()) && !(Number(row.querySelector('.quantity-template-takeoff')?.value) > 0)) row.remove(); });
-      quantityRenumberChecklistTemplateRows();
-      groups.forEach(g => {
-        const n = quantityAiSum(counts, g.cats); if (!n) return; let lines = quantityAiChecklistRows().filter(l => g.test(l.desc));
-        if (!lines.length) { quantityAddTemplateChecklistLine(); const rows = document.querySelectorAll('#quantityTemplateChecklistRows > .quantity-template-line'); const row = rows[rows.length - 1]; row.querySelector('.quantity-template-description').value = g.newLine; lines = quantityAiChecklistRows().filter(l => g.test(l.desc)); }
-        if (lines.length === 1 && lines[0].input && !(Number(lines[0].input.value) > 0)) lines[0].input.value = String(n);
-      });
+    // Writes the lower list of the open tab from the markers, but only when nothing
+    // is written there yet (a model that is already loaded, like EMI, is never touched).
+    // Rough-In gets box lines; the other tabs get one line per symbol found.
+    function quantityPlanFill(system) {
+      const rows = quantityAiChecklistRows(); if (rows.some(l => Number(l.input?.value) > 0)) return;
+      const markers = (quantityPlan?.markers || []).filter(m => m.on); let lines = [];
+      if (system === 'Rough-In') quantityAiGroups(system).forEach(g => { const n = markers.filter(m => g.cats.includes(m.cat)).length; if (n) lines.push({ description: g.newLine, takeoff: n }); });
+      else { const cats = quantityAiSystemCats(system), by = new Map(); markers.filter(m => cats.includes(m.cat)).forEach(m => { const k = m.symbol || (QUANTITY_AI_CATEGORIES.find(c => c[0] === m.cat) || [0, m.cat])[1]; by.set(k, (by.get(k) || 0) + 1); }); lines = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff })); }
+      if (lines.length) quantityRenderChecklistTemplateRows(lines);
     }
     function quantityAiUse(cat, value) {
       const g = quantityAiGroups(quantityAiReview?.system || quantityChecklistTemplateSystem).find(x => x.key === cat); if (!g) return;
