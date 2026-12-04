@@ -205,12 +205,20 @@
   // Computer: trackpad pinch (or Ctrl + wheel) zooms at the pointer.
   let wheelTimer = null, wheelF = 1, wheelAt = null;
   window.addEventListener('wheel', e => {
-    if (!e.ctrlKey) return; e.preventDefault();
+    // Drawings (one sheet): the plain mouse wheel zooms at the pointer. Multi-page documents keep wheel = scroll (Ctrl + wheel zooms).
+    if (!(e.ctrlKey || pdf.numPages === 1)) return; e.preventDefault();
     wheelF *= Math.exp(-e.deltaY * 0.01); wheelAt = [e.clientX, e.clientY];
     holder.style.transformOrigin = `${window.scrollX + e.clientX}px ${window.scrollY + e.clientY}px`; holder.style.transform = `scale(${Math.min(MAX_ZOOM / zoom, Math.max(MIN_ZOOM / zoom, wheelF))})`;
     clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => { const f = Math.min(MAX_ZOOM / zoom, Math.max(MIN_ZOOM / zoom, wheelF)); wheelF = 1; holder.style.transform = ''; holder.style.transformOrigin = '0 0'; rezoomAt(f, wheelAt[0], wheelAt[1]); }, 180);
   }, { passive: false });
+
+  // Mouse: drag the sheet with the hand to move around (touch keeps its own scrolling).
+  let hand = null;
+  holder.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' || e.button !== 0) return; hand = { x: e.clientX, y: e.clientY, sx: window.scrollX, sy: window.scrollY }; holder.setPointerCapture(e.pointerId); holder.style.cursor = 'grabbing'; e.preventDefault(); });
+  holder.addEventListener('pointermove', e => { if (!hand) return; window.scrollTo(hand.sx - (e.clientX - hand.x), hand.sy - (e.clientY - hand.y)); });
+  const dropHand = () => { hand = null; holder.style.cursor = 'grab'; scheduleDetail(); };
+  holder.addEventListener('pointerup', dropHand); holder.addEventListener('pointercancel', dropHand); holder.style.cursor = 'grab';
 
   boxes[citedPage - 1].dataset.near = '1';
   await renderBase(boxes[citedPage - 1]);
