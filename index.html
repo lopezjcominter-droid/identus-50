@@ -2782,14 +2782,52 @@ Object.assign(APP_TRANSLATIONS.en, {
       return Object.values(store.templates || {}).reduce((sum, t) => sum + (Array.isArray(t?.aiCorrections) ? t.aiCorrections.filter(c => c.cat === cat).length : 0), 0);
     }
     function quantityAiHints(store) {
+      const byLine = new Map();
+      Object.values(store.templates || {}).forEach(t => (Array.isArray(t?.aiCorrections) ? t.aiCorrections : []).forEach(c => { if (!c?.cat) return; if (!byLine.has(c.cat)) byLine.set(c.cat, []); byLine.get(c.cat).push(c); }));
       const parts = [];
-      QUANTITY_AI_CATEGORIES.forEach(([cat, label]) => {
-        const list = Object.values(store.templates || {}).flatMap(t => Array.isArray(t?.aiCorrections) ? t.aiCorrections.filter(c => c.cat === cat) : []);
+      byLine.forEach((list, cat) => {
         if (list.length < 2) return;
         const low = list.filter(c => c.final > Math.max(...c.ai)).length, high = list.filter(c => c.final < Math.min(...c.ai)).length;
-        if (low >= list.length / 2) parts.push(`${label}: usually counted too low (${low} of ${list.length} reviews)`); else if (high >= list.length / 2) parts.push(`${label}: usually counted too high (${high} of ${list.length} reviews)`);
+        if (low >= list.length / 2) parts.push(`"${cat}" was usually counted too low (${low} of ${list.length} reviews)`); else if (high >= list.length / 2) parts.push(`"${cat}" was usually counted too high (${high} of ${list.length} reviews)`);
       });
-      return parts.length ? `Past human corrections on this project: ${parts.join('; ')}. Look more carefully at those symbols.` : '';
+      return parts.length ? `Past human corrections on this project: ${parts.slice(0, 12).join('; ')}. Look more carefully at those symbols. ` : '';
+    }
+    // Blank-tile filter: renders the sheet small and returns, per region part, the share of dark pixels (ink).
+    async function quantityAiInkMap(blob, tiled) {
+      const pdfjs = await quantityEnsurePdfJs(); const pdf = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
+      try {
+        const page = await pdf.getPage(1); const vp0 = page.getViewport({ scale: 1 }); const scale = 900 / vp0.width; const vp = page.getViewport({ scale });
+        const canvas = document.createElement('canvas'); canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height); const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        const W = canvas.width, H = canvas.height, mx = Math.round(W * 0.04), my = Math.round(H * 0.04), cols = tiled ? 3 : 2, rows = cols, ink = {};
+        const first = tiled ? 5 : 1;
+        for (let n = 0; n < cols * rows; n++) {
+          const c = n % cols, r = Math.floor(n / cols);
+          const x0 = Math.max(mx, Math.round(W * c / cols)), x1 = Math.min(W - mx, Math.round(W * (c + 1) / cols)), y0 = Math.max(my, Math.round(H * r / rows)), y1 = Math.min(H - my, Math.round(H * (r + 1) / rows));
+          const img = ctx.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)).data; let dark = 0;
+          for (let i = 0; i < img.length; i += 4) if (img[i] + img[i + 1] + img[i + 2] < 510) dark++;
+          ink[first + n] = dark / (img.length / 4);
+        }
+        return ink;
+      } finally { try { pdf.destroy(); } catch (_) {} }
+    }
+    // Exact text of the project's panel / conductor schedule sheets (PDF text layer saved in the Knowledge Base): no AI reading needed for amps and wire sizes.
+    async function quantityAiScheduleText() {
+      const p = projectProfile(); const names = [p.ppPanelSheet, p.ppConductorSheet].filter(Boolean); if (!names.length) return '';
+      try {
+        const { data: docs } = await sbClient.from('ai_documents').select('id,file_name,title').eq('project_id', PROJECT_ID).eq('category', 'drawings');
+        const ids = names.map(n => (docs || []).find(d => d.title === n || d.file_name === n)?.id).filter(Boolean); if (!ids.length) return '';
+        const { data: chunks } = await sbClient.from('ai_chunks').select('document_id,page_number,content').in('document_id', ids).order('page_number').limit(40);
+        const out = names.map(n => { const id = (docs || []).find(d => d.title === n || d.file_name === n)?.id; const text = (chunks || []).filter(c => c.document_id === id).map(c => c.content).join('\n').replace(/\s+/g, ' ').slice(0, 3500); return text ? `[${n}] ${text}` : ''; }).filter(Boolean);
+        return out.length ? `EXACT TEXT FROM THE PDF OF THE SCHEDULE SHEETS (use it for amperage, breaker and wire sizes instead of reading them from the image): ${out.join(' || ')} ` : '';
+      } catch (_) { return ''; }
+    }
+    // Saved readings: the same drawing + same instructions reuse the previous counts for 7 days (Shift+click on the count button recounts).
+    const QUANTITY_AI_CACHE_KEY = 'ai_takeoff_cache_v1';
+    function quantityAiHash(text) { let h = 5381; for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0; return String(h >>> 0); }
+    function quantityAiCacheGet(key) { try { const all = JSON.parse(localStorage.getItem(QUANTITY_AI_CACHE_KEY) || '{}'); const e = all[key]; return e && Date.now() - e.t < 7 * 864e5 ? e : null; } catch (_) { return null; } }
+    function quantityAiCacheSet(key, value) {
+      try { const all = JSON.parse(localStorage.getItem(QUANTITY_AI_CACHE_KEY) || '{}'); all[key] = { t: Date.now(), ...value }; const keep = Object.entries(all).sort((x, y) => y[1].t - x[1].t).slice(0, 10); localStorage.setItem(QUANTITY_AI_CACHE_KEY, JSON.stringify(Object.fromEntries(keep))); } catch (_) {}
     }
     // Plan text: the unit PDFs keep their tags (U-LF-5, WF, VS...) as real text,
     // so those symbols can be counted exactly with no AI. Short generic letters
@@ -2917,6 +2955,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff }));
     }
     async function quantityAiCountCheck() {
+      const forceRecount = !!(window.event && window.event.shiftKey);
       const type = quantityChecklistTemplateType, current = quantityChecklistTemplateSystem; const host = document.getElementById('quantityAiReview'); if (!type || !host) return;
       const say = (html, color) => { host.innerHTML = `<div style="font-size:12px;color:${color || '#1D4ED8'};">${html}</div>`; };
       const prog = (pct, label) => { pct = Math.max(0, Math.min(100, Math.round(pct))); host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="display:flex;justify-content:space-between;font-size:12px;color:#1E3A8A;margin-bottom:6px;"><span>${label}</span><strong>${pct}%</strong></div><div style="height:10px;background:#DBEAFE;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:#2563EB;transition:width .3s;"></div></div></div>`; };
@@ -2940,12 +2979,24 @@ Object.assign(APP_TRANSLATIONS.en, {
           const blob = await (await fetch(url)).blob(); const file = new File([blob], drawing.name || `${type}.pdf`, { type: 'application/pdf' });
           if (tabs.includes(current)) { quantityAiTags = await quantityAiTagFreq(blob).catch(() => null); const tagHost = document.getElementById('quantityAiTags'); if (tagHost) tagHost.innerHTML = quantityAiTagHtml(); }
           P(0.12, 'Adding the drawing to the AI Knowledge Base and reading it…'); const documentId = await quantityAiEnsureDocument(file);
-          P(0.35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
+          P(0.35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const allRegions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4]; const ink = await quantityAiInkMap(blob, tiled).catch(() => null); let regions = ink ? allRegions.filter(r => (ink[r] || 0) >= 0.0025) : allRegions; if (!regions.length) regions = allRegions;
           const catalogs = {}; tabs.forEach(t => { catalogs[t] = quantityAiCatalog(t).filter(c => !/LOADCENTER/.test(c)); });
-          const request = `${projectProfileText()}This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
-          let done = 0; const total = regions.length * 2; P(0.45, 'Counting symbols — two independent readings…');
-          const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { done++; P(0.45 + 0.5 * done / total, `Counting symbols — two independent readings (${done}/${total})…`); });
-          const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
+          const scheduleText = await quantityAiScheduleText(); const request = `${projectProfileText()}${scheduleText}This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
+          let done = 0, total = regions.length * 2; P(0.45, 'Counting symbols…');
+          const cacheKey = quantityAiHash(`${documentId}|${regions.join(',')}|${request}`); const saved = forceRecount ? null : quantityAiCacheGet(cacheKey); let passes;
+          if (saved) { passes = saved.passes.map(list => list.map(value => ({ status: 'fulfilled', value }))); P(0.95, 'Using the saved reading of this drawing…'); quantitySuccessToast?.(`Saved reading from ${new Date(saved.t).toLocaleDateString()} used — Shift+click the count button to recount.`); }
+          else {
+            const call = (part, fast) => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, fast: !!fast, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { done++; P(0.45 + 0.5 * done / total, `Counting symbols (${done}/${total})…`); });
+            // Reading 1: every non-blank region; sparse regions use the cheaper model when one is configured.
+            total = regions.length; const first = await Promise.allSettled(regions.map(r => call(r, ink && (ink[r] || 0) < 0.02)));
+            // Reading 2 only where it matters: failed or dense regions. The others keep reading 1 as their second reading.
+            const dense = r => r.status !== 'fulfilled' || (r.value.items || []).reduce((n, i) => n + (i.count || 0), 0) >= 6;
+            const again = regions.map((r, i) => dense(first[i]) ? i : -1).filter(i => i >= 0); total += again.length;
+            const secondRuns = await Promise.allSettled(again.map(i => call(regions[i], false)));
+            const second = first.map((r, i) => { const k = again.indexOf(i); return k >= 0 ? secondRuns[k] : r; });
+            passes = [first, second];
+            if (passes.every(res => res.every(r => r.status === 'fulfilled'))) quantityAiCacheSet(cacheKey, { passes: passes.map(list => list.map(r => r.value)) });
+          }
           if (passes.every(res => res.every(r => r.status !== 'fulfilled'))) throw new Error('The AI could not read the drawing. Try again.');
           tabs.forEach(tab => {
             const tabOf = i => tabs.find(t => quantityAiNorm(t) === quantityAiNorm(i.tab)) || (tabs.length === 1 ? tabs[0] : '');
@@ -2982,7 +3033,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const cat = g.key, label = g.label; const mine = lines.filter(l => g.test(l.desc)); const cur = mine.reduce((n, l) => n + (Number(l.input?.value) || 0), 0);
         const a = quantityAiSum(totals[0].t, g.cats), b = quantityAiSum(totals[1].t, g.cats);
         if (!mine.length && !a && !b) return null;
-        const past = 0; let state = '✅', note = 'Both readings match the checklist';
+        const past = quantityAiCorrectionCount(store, cat); let state = '✅', note = 'Both readings match the checklist';
         if (!a && !b && cur) { state = '❌'; note = 'The AI found none'; } else if (a !== b) { state = '⚠️'; note = 'The two readings differ'; } else if (a !== cur) { state = '⚠️'; note = mine.length ? 'Differs from the checklist' : 'No checklist line for this'; }
         if (past >= 2 && state === '✅') { state = '⚠️'; note = `Corrected ${past} times before`; } else if (past >= 2) note += ` · corrected ${past} times before`;
         const pl = quantityPlan?.markers?.length ? quantityAiSum(planCounts, g.cats) : null;

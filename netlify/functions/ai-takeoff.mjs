@@ -9,6 +9,8 @@ import { AI_KEY, AI_BASE, AI_KEY_NAME, IS_GEMINI, DEFAULT_CHAT_MODEL, adaptPaylo
 import { normalizeRole } from './ai/roles.mjs';
 const OPENAI_KEY = AI_KEY;
 const MODEL = (IS_GEMINI ? '' : process.env.OPENAI_TAKEOFF_MODEL || process.env.OPENAI_MODEL) || DEFAULT_CHAT_MODEL;
+// Optional cheaper model for simple (sparse) tiles; falls back to MODEL when not set.
+const FAST_MODEL = (IS_GEMINI ? '' : process.env.OPENAI_TAKEOFF_FAST_MODEL) || MODEL;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 async function sb(path, auth, options = {}) {
   const response = await fetch(`${SUPABASE_URL}${path}`, { ...options, headers: { apikey: auth.apikey, Authorization: auth.bearer, 'Content-Type': 'application/json', ...(options.headers || {}) } });
@@ -73,10 +75,11 @@ export default async (request) => {
       legendImages.push(await image(lpaths[0], auth));
     }
     const [whole, quarter] = await Promise.all([image(paths[0], auth), image(paths[part], auth)]);
+    const USE_MODEL = input.fast ? FAST_MODEL : MODEL;
     const response = await fetch(`${AI_BASE}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(24000), headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(adaptPayload('chat/completions', {
-      model: MODEL, ...(/^(gpt-[6-9]|o\d)/.test(MODEL) ? { reasoning_effort: process.env.OPENAI_TAKEOFF_EFFORT || 'low', max_completion_tokens: input.locate ? 8000 : 4000 } : { temperature: 0, seed: 50, max_tokens: 700 }), response_format: { type: 'json_object' },
+      model: USE_MODEL, ...(/^(gpt-[6-9]|o\d)/.test(USE_MODEL) ? { reasoning_effort: process.env.OPENAI_TAKEOFF_EFFORT || 'low', max_completion_tokens: input.locate ? 8000 : 4000 } : { temperature: 0, seed: 50, max_tokens: 700 }), response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM + (input.locate ? LOCATE : '') }, { role: 'user', content: [
-        { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 9000)}\nFirst image: whole sheet. Second image: the ${part <= 4 ? PART_NAME[part] + ' quarter' : `tile ${part - 4} of a 3x3 grid (left-to-right, top-to-bottom)`} — count only here.` },
+        { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 14000)}\nFirst image: whole sheet. Second image: the ${part <= 4 ? PART_NAME[part] + ' quarter' : `tile ${part - 4} of a 3x3 grid (left-to-right, top-to-bottom)`} — count only here.` },
         { type: 'image_url', image_url: { url: whole, detail: 'low' } },
         { type: 'image_url', image_url: { url: quarter, detail: 'high' } },
         ...legendImages.flatMap(url => [{ type: 'text', text: 'Next image: a LEGEND / SYMBOL LIST sheet of this project. Identify symbols only by it.' }, { type: 'image_url', image_url: { url, detail: 'high' } }])
