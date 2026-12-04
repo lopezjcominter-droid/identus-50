@@ -894,6 +894,11 @@
           <label style="font-size:13px;font-weight:600;display:block;margin-bottom:6px;">Project Address</label>
           <input id="setupProjectAddress" type="text" style="width:100%;padding:8px;border:1px solid #D1D5DB;border-radius:6px;font-size:14px;" placeholder="e.g. 123 Main St, Miami, FL 33130">
         </div>
+        <div id="projectProfileBox" style="border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:10px 12px;">
+          <div style="font-size:13px;font-weight:700;margin-bottom:2px;">Project profile <span id="projectProfileHint" style="font-weight:400;color:#B45309;font-size:12px;"></span></div>
+          <div style="font-size:11px;color:#6B7280;margin-bottom:8px;">The AI uses these answers to read every plan of this project. Answer once.</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><label style="font-size:12px;font-weight:600;display:block;">Structure<select id="ppStructure" onchange="projectProfileSave()" style="width:100%;padding:7px;margin-top:3px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;"><option value="">— Select —</option><option>Wood frame</option><option>Steel</option><option>Concrete</option></select></label><label style="font-size:12px;font-weight:600;display:block;">Device boxes<select id="ppBox" onchange="projectProfileSave()" style="width:100%;padding:7px;margin-top:3px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;"><option value="">— Select —</option><option>Metal</option><option>Plastic (PVC / nonmetallic)</option><option>Metal with raise covers</option></select></label><label style="font-size:12px;font-weight:600;display:block;">Wiring method<select id="ppWiring" onchange="projectProfileSave()" style="width:100%;padding:7px;margin-top:3px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;"><option value="">— Select —</option><option>MC cable</option><option>Romex (NM)</option><option>Conduit and wire</option></select></label><label style="font-size:12px;font-weight:600;display:block;">Scope<select id="ppScope" onchange="projectProfileSave()" style="width:100%;padding:7px;margin-top:3px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;"><option value="">— Select —</option><option>Rough-In only</option><option>Rough-In + Trim-Out</option><option>Rough-In + Trim-Out + Fire Alarm + Data</option></select></label><label style="font-size:12px;font-weight:600;display:block;">Common areas in scope<select id="ppCommon" onchange="projectProfileSave()" style="width:100%;padding:7px;margin-top:3px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;"><option value="">— Select —</option><option>Yes</option><option>No</option></select></label><label style="font-size:12px;font-weight:600;display:block;">Two-level units (townhomes)<select id="ppTwoLevel" onchange="projectProfileSave()" style="width:100%;padding:7px;margin-top:3px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;"><option value="">— Select —</option><option>Yes</option><option>No</option></select></label></div>
+        </div>
 
         <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;">
           <select id="setupNewProjectTemplate" style="padding:8px;border:1px solid #CBD5E1;border-radius:6px;font-size:11px;" title="Choose the starting configuration">
@@ -1443,6 +1448,23 @@ Object.assign(APP_TRANSLATIONS.en, {
     let projectInfoLoaded = false;
     function cachedProject(key) { try { return (JSON.parse(localStorage.getItem('cfg_pn_' + PROJECT_ID) || '{}'))[key] || ''; } catch (e) { return ''; } }
     function getProjectName() { return (sharedProject && sharedProject.name) || cachedProject('n') || ((LOCAL_PROJECT_MODE || window.location.protocol === 'file:') ? localStorage.getItem('cfg_project_name') : '') || (String(PROJECT_ID) === String(DEFAULT_PROJECT_ID) ? 'Ability Housing' : (projectInfoLoaded ? 'Project' : 'Loading…')); }
+    // Project profile: first-time questions the AI always uses as context (stored per project on this device).
+    const PP_IDS = ['ppStructure', 'ppBox', 'ppWiring', 'ppScope', 'ppCommon', 'ppTwoLevel'];
+    function projectProfile() { try { return JSON.parse(localStorage.getItem('cfg_profile_' + PROJECT_ID) || '{}') || {}; } catch (_) { return {}; } }
+    function projectProfileLoad() {
+      const p = projectProfile(); PP_IDS.forEach(id => { const el = document.getElementById(id); if (el) el.value = p[id] || ''; });
+      const hint = document.getElementById('projectProfileHint'); if (hint) hint.textContent = PP_IDS.every(id => p[id]) ? '' : '· please answer before the first AI count';
+    }
+    function projectProfileSave() {
+      const p = {}; PP_IDS.forEach(id => { p[id] = document.getElementById(id)?.value || ''; });
+      try { localStorage.setItem('cfg_profile_' + PROJECT_ID, JSON.stringify(p)); } catch (_) {}
+      projectProfileLoad();
+    }
+    function projectProfileText() {
+      const p = projectProfile(); if (!PP_IDS.some(id => p[id])) return '';
+      const L = { ppStructure: 'Structure', ppBox: 'Device boxes', ppWiring: 'Wiring method', ppScope: 'Scope', ppCommon: 'Common areas in scope', ppTwoLevel: 'Two-level units' };
+      return 'PROJECT PROFILE (answered by the project manager; follow it over any assumption): ' + PP_IDS.filter(id => p[id]).map(id => `${L[id]}: ${p[id]}`).join('; ') + '. ';
+    }
     function getProjectAddress() { return (sharedProject && sharedProject.address) || cachedProject('a') || ((LOCAL_PROJECT_MODE || window.location.protocol === 'file:') ? (localStorage.getItem('cfg_project_address') ?? '') : '') || (String(PROJECT_ID) === String(DEFAULT_PROJECT_ID) ? '5121 North Pine Hills Road' : ''); }
     function applyProjectName() {
       const n = getProjectName();
@@ -2911,7 +2933,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           P(0.12, 'Adding the drawing to the AI Knowledge Base and reading it…'); const documentId = await quantityAiEnsureDocument(file);
           P(0.35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
           const catalogs = {}; tabs.forEach(t => { catalogs[t] = quantityAiCatalog(t).filter(c => !/LOADCENTER/.test(c)); });
-          const request = `This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
+          const request = `${projectProfileText()}This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
           let done = 0; const total = regions.length * 2; P(0.45, 'Counting symbols — two independent readings…');
           const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { done++; P(0.45 + 0.5 * done / total, `Counting symbols — two independent readings (${done}/${total})…`); });
           const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
@@ -8341,6 +8363,7 @@ async function openProjectSetup() {
       const setupList = document.getElementById('setupBuildingsList');
       setupList.innerHTML = '<div style="padding:12px;text-align:center;color:#6B7280;font-size:13px;">⏳ Loading from Supabase...</div>';
 showAppModal('projectSetupModal');
+      projectProfileLoad();
       try { if (typeof window.aiKbRender === 'function') window.aiKbRender(); } catch (error) { console.warn('AI Knowledge Base', error); }
       // Unit drawings / floor plans come from Quantity Control data: load it if
       // Setup is opened before the QC tab (it re-renders both lists when done).
