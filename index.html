@@ -2847,10 +2847,29 @@ Object.assign(APP_TRANSLATIONS.en, {
       id = await find(); if (!id) throw new Error('The drawing could not be added to the AI Knowledge Base.');
       return id;
     }
+    // House line names, learned from the checklists already loaded in this project, so the AI
+    // writes the same lines people write (Rough-In: gang boxes, round box, fan rated, pancake, loadcenter...).
+    const quantityAiNorm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+    const QUANTITY_RI_DEFAULTS = ['4X4 DEEP METAL BOX + SINGLE GANG RAISE COVER', '4X4 DEEP METAL BOX + DOUBLE GANG RAISE COVER', '3 - GANG METAL BOX (RAISE COVER INCLUDED)', '4 - GANG METAL BOX (RAISE COVER INCLUDED)', 'ROUND BOX', 'FAN RATED JUNCTION BOX', 'PANCAKE BOX', '125A 1PH - 208/120V 3W MLO LOADCENTER', '4X4 DEEP METAL BOX + SINGLE GANG RAISE COVER (FA MODULE)', 'EV CHARGER RECEPTACLE BOX', 'WEATHERPROOF RECEPTACLE (WP) BOX'];
+    function quantityAiCatalog(system) {
+      const f = {}; Object.values(quantityStore().templates || {}).forEach(t => { const cl = system === 'Rough-In' ? t.checklist : t.systemDrawings?.[system]?.checklist; (Array.isArray(cl) ? cl : []).forEach(l => { if (!(Number(l?.takeoff) > 0)) return; const k = String(l.description || '').trim().toUpperCase(); if (k) f[k] = (f[k] || 0) + 1; }); });
+      let list = Object.entries(f).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+      if (system === 'Rough-In') list = [...new Set([...QUANTITY_RI_DEFAULTS, ...list])]; return list.slice(0, 30);
+    }
+    function quantityAiLine(system, item, catalog) {
+      const name = `${item.symbol || ''}${item.tag ? ' ' + item.tag : ''}`.trim(); const nk = quantityAiNorm(name);
+      const hit = catalog.find(c => quantityAiNorm(c) === nk); if (hit) return hit;
+      if (system === 'Rough-In') {
+        const D = QUANTITY_RI_DEFAULTS; const fb = /double|2\W*gang/i.test(name) ? D[1] : /3\W*gang|triple/i.test(name) ? D[2] : /4\W*gang|quad/i.test(name) ? D[3] : /fan/i.test(name) ? D[5] : /pancake/i.test(name) ? D[6] : /load\W*center|panel/i.test(name) ? D[7] : /round|octagon|ceiling|smoke|detector/i.test(name) ? D[4] : /ev charger/i.test(name) ? D[9] : /weatherproof|\bWP\b/i.test(name) ? D[10] : /single|gang|box|recept|switch|outlet|data/i.test(name) ? D[0] : '';
+        if (fb) return fb;
+      }
+      return name.toUpperCase();
+    }
+    const quantityAiColor = key => { let h = 0; String(key).split('').forEach(ch => { h = (h * 31 + ch.charCodeAt(0)) >>> 0; }); return ['#DC2626', '#2563EB', '#16A34A', '#EA580C', '#7C3AED', '#0891B2', '#CA8A04', '#DB2777', '#4D7C0F', '#0F766E'][h % 10]; };
     // What the AI is asked to count depends on the tab of the checklist that is open.
     function quantityAiTabContext(system) {
       const map = {
-        'Rough-In': 'ROUGH-IN takeoff. Count every location that needs a BOX in the wall or ceiling: receptacles, switches and dimmers, data / communication outlets, smoke, heat, CO and fire alarm devices (detectors, horn / strobes, pull stations), light fixtures, ceiling fans, junction boxes. Name each symbol as in the legend.',
+        'Rough-In': 'ROUGH-IN takeoff: count BOXES, not devices. One box per location: wall devices (receptacles, switches, dimmers, data outlets, horn/strobes) sharing one location are ONE multi-gang box (2 devices side by side = DOUBLE GANG, 3 = 3-GANG, 4 = 4-GANG, a lone device = SINGLE GANG); ceiling lights, smoke / CO / heat detectors = ROUND BOX; ceiling fans = FAN RATED JUNCTION BOX; wall lights = PANCAKE BOX; electrical panel = LOADCENTER; fire alarm water-flow / valve / control module connections = SINGLE GANG (FA MODULE).',
         'Trim-Out': 'TRIM-OUT takeoff. Count the devices that receive trim and cover plates: receptacles (GFCI, USB, dedicated), switches and dimmers, light fixtures, ceiling fans, smoke detectors. Name each symbol as in the legend.',
         'Fire Alarm': 'FIRE ALARM takeoff. Count ONLY fire alarm and life-safety devices: smoke, heat and CO detectors, smoke alarm + strobe, horn / strobes, pull stations. Ignore everything else.',
         Data: 'DATA takeoff. Count ONLY data / telecom / communication outlets and their boxes. Ignore everything else.',
@@ -2879,39 +2898,34 @@ Object.assign(APP_TRANSLATIONS.en, {
         const session = (await sbClient.auth.getSession()).data.session; const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY };
         const hints = quantityAiHints(store);
         prog(45, 'Counting symbols — two independent readings…'); let doneCalls = 0; const totalCalls = regions.length * 2;
-        const request = `${quantityAiTabContext(system)}${hints ? ' ' + hints : ''}`;
+        const catalog = quantityAiCatalog(system);
+        const request = `${quantityAiTabContext(system)}${catalog.length ? ` In the field "symbol" write the standard line name EXACTLY as one of: ${catalog.map(c => `"${c}"`).join('; ')}. Use another name only if none fits (then name it from the legend in the same style).` : ''}${hints ? ' ' + hints : ''}`;
         const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { doneCalls++; prog(45 + 50 * doneCalls / totalCalls, `Counting symbols — two independent readings (${doneCalls}/${totalCalls})…`); });
         const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
-        const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiCategory(`${i.symbol} ${i.tag || ''}`); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
+        const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiLine(system, i, catalog); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
         if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
         quantityAiReview = { type, system, rows: {}, at: new Date().toISOString(), verified: false }; quantityAiLastTotals = totals;
-        const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiCategory(`${it.symbol} ${it.tag || ''}`); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, symbol: `${it.symbol || ''}${it.tag ? ' ' + it.tag : ''}`.trim(), x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
-        quantityPlanSetMarkers(markers); quantityAiCache[`${type}|${system}`] = { markers: quantityPlan.markers, totals, at: quantityAiReview.at, verified: false }; quantityPlan.hidden = quantityPlanDefaultHidden(system); quantityPlanFill(system, false); quantityPlanRenderMarks(); quantityPlanVerifyButton();
+        const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiLine(system, it, catalog); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, symbol: cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
+        quantityPlanSetMarkers(markers); quantityAiCache[`${type}|${system}`] = { markers: quantityPlan.markers, totals, at: quantityAiReview.at, verified: false }; quantityPlan.hidden = {}; quantityPlanFill(system); quantityPlanRenderMarks(); quantityPlanVerifyButton();
         prog(100, 'Done'); quantityAiRenderReview(totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
     }
-    // Review groups per tab. Fire Alarm, Data, Trim-Out and Lighting count devices.
-    // Rough-In counts BOXES: every wall device (receptacle, switch, data outlet)
-    // needs a single-gang box, every ceiling light and smoke / fire alarm device a round box.
-    function quantityAiGroups(system) {
-      const label = c => (QUANTITY_AI_CATEGORIES.find(x => x[0] === c) || [c, c])[1];
-      if (system === 'Rough-In') return [
-        { key: 'single', label: 'Single-gang boxes (receptacles + switches + data)', cats: ['recept', 'switch', 'data'], test: d => /single[\s-]*gang/i.test(String(d)), newLine: '4X4 DEEP METAL BOX + SINGLE GANG RAISE COVER' },
-        { key: 'round', label: 'Round boxes (light fixtures + smoke / fire alarm)', cats: ['fixture', 'smoke'], test: d => /round box/i.test(String(d)), newLine: 'ROUND BOX' },
-        { key: 'junction', label: 'Junction boxes', cats: ['box'], test: d => /junction/i.test(String(d)), newLine: 'JUNCTION BOX' }
-      ];
-      return quantityAiSystemCats(system).map(c => ({ key: c, label: label(c), cats: [c], test: d => quantityAiCategory(d) === c, newLine: label(c) }));
+    // Review groups: one per line name (found by the AI or already written in the checklist).
+    function quantityAiGroups(system, extra) {
+      const keys = new Map(); const add = name => { const k = quantityAiNorm(name); if (k && !keys.has(k)) keys.set(k, String(name).trim().toUpperCase()); };
+      (extra || []).forEach(add); quantityAiChecklistRows().forEach(l => add(l.desc));
+      return [...keys.entries()].map(([k, name]) => ({ key: name, label: name, cats: [name], test: d => quantityAiNorm(d) === k, newLine: name }));
     }
     const quantityAiSum = (map, cats) => cats.reduce((n, c) => n + (map[c] || 0), 0);
     function quantityAiRenderReview(totals, store) {
       const host = document.getElementById('quantityAiReview'); if (!host || !quantityAiReview) return;
       const lines = quantityAiChecklistRows(); const failed = totals.reduce((n, p) => n + p.failed, 0);
       const planCounts = quantityPlanCounts();
-      const rows = quantityAiGroups(quantityAiReview.system).map(g => {
+      const rows = quantityAiGroups(quantityAiReview.system, [...Object.keys(totals[0].t), ...Object.keys(totals[1].t), ...(quantityPlan?.markers || []).map(m => m.cat)]).map(g => {
         const cat = g.key, label = g.label; const mine = lines.filter(l => g.test(l.desc)); const cur = mine.reduce((n, l) => n + (Number(l.input?.value) || 0), 0);
         const a = quantityAiSum(totals[0].t, g.cats), b = quantityAiSum(totals[1].t, g.cats);
         if (!mine.length && !a && !b) return null;
-        const past = g.cats.length === 1 ? quantityAiCorrectionCount(store, g.cats[0]) : 0; let state = '✅', note = 'Both readings match the checklist';
+        const past = 0; let state = '✅', note = 'Both readings match the checklist';
         if (!a && !b && cur) { state = '❌'; note = 'The AI found none'; } else if (a !== b) { state = '⚠️'; note = 'The two readings differ'; } else if (a !== cur) { state = '⚠️'; note = mine.length ? 'Differs from the checklist' : 'No checklist line for this'; }
         if (past >= 2 && state === '✅') { state = '⚠️'; note = `Corrected ${past} times before`; } else if (past >= 2) note += ` · corrected ${past} times before`;
         const pl = quantityPlan?.markers?.length ? quantityAiSum(planCounts, g.cats) : null;
@@ -2928,9 +2942,9 @@ Object.assign(APP_TRANSLATIONS.en, {
     // Rough-In gets box lines; the other tabs get one line per symbol found.
     async function quantityPlanFill(system) {
       const rows = quantityAiChecklistRows(); if (rows.some(l => Number(l.input?.value) > 0)) return;
-      const markers = (quantityPlan?.markers || []).filter(m => m.on); let lines = [];
-      if (system === 'Rough-In') quantityAiGroups(system).forEach(g => { const n = markers.filter(m => g.cats.includes(m.cat)).length; if (n) lines.push({ description: g.newLine, takeoff: n }); });
-      else { const cats = quantityAiSystemCats(system), by = new Map(); markers.filter(m => cats.includes(m.cat)).forEach(m => { const k = m.symbol || (QUANTITY_AI_CATEGORIES.find(c => c[0] === m.cat) || [0, m.cat])[1]; by.set(k, (by.get(k) || 0) + 1); }); lines = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff })); }
+      const by = new Map(); (quantityPlan?.markers || []).filter(m => m.on).forEach(m => by.set(m.cat, (by.get(m.cat) || 0) + 1));
+      const order = quantityAiCatalog(system); const rank = k => { const i = order.indexOf(k); return i < 0 ? 999 : i; };
+      const lines = [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff }));
       if (!lines.length) return;
       // Typed in one letter at a time, fast, so it is clear what the AI is writing.
       quantityRenderChecklistTemplateRows(lines.map(l => ({ description: '', takeoff: 0 })));
@@ -2945,7 +2959,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (quantityAiLastTotals && quantityAiReview) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
     }
     function quantityAiUse(cat, value) {
-      const g = quantityAiGroups(quantityAiReview?.system || quantityChecklistTemplateSystem).find(x => x.key === cat); if (!g) return;
+      const g = quantityAiGroups(quantityAiReview?.system || quantityChecklistTemplateSystem, Object.keys(quantityAiReview?.rows || {})).find(x => x.key === cat); if (!g) return;
       const line = quantityAiChecklistRows().filter(l => g.test(l.desc)); if (line.length === 1 && line[0].input) { line[0].input.value = String(value); line[0].input.dispatchEvent(new Event('input', { bubbles: true })); }
       const row = quantityAiReview?.rows?.[cat]; if (row) row.cur = value;
     }
@@ -2954,7 +2968,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const review = quantityAiReview; if (!review || review.type !== type || review.system !== system) return;
       const template = store.templates?.[type]; if (!template) return; const found = [];
       Object.entries(review.rows).forEach(([cat, r]) => {
-        const g = quantityAiGroups(system).find(x => x.key === cat); const mine = g ? checklist.filter(l => g.test(l.description)) : []; if (!mine.length) return;
+        const g = quantityAiGroups(system, Object.keys(review.rows)).find(x => x.key === cat); const mine = g ? checklist.filter(l => g.test(l.description)) : []; if (!mine.length) return;
         const final = mine.reduce((n, l) => n + l.takeoff, 0);
         if (final !== r.ai[0] || final !== r.ai[1]) found.push({ cat, system, ai: r.ai, final, at: review.at });
       });
@@ -3018,9 +3032,9 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityPlanDefaultHidden(system) { const h = {}; QUANTITY_AI_CATEGORIES.forEach(([c]) => { if (!quantityAiSystemCats(system).includes(c)) h[c] = true; }); return h; }
     function quantityAiRestore(type, system) {
       const c = quantityAiCache[`${type}|${system}`]; if (!c || !quantityPlan) return;
-      quantityPlan.markers = c.markers; quantityPlan.hidden = quantityPlanDefaultHidden(system);
+      quantityPlan.markers = c.markers; quantityPlan.hidden = {};
       quantityAiReview = { type, system, rows: {}, at: c.at, verified: c.verified }; quantityAiLastTotals = c.totals;
-      quantityPlanFill(system, !!quantityChecklistDrafts[`${type}|${system}`]); quantityPlanRenderMarks(); quantityPlanVerifyButton(); quantityAiRenderReview(c.totals, quantityStore());
+      quantityPlanFill(system); quantityPlanRenderMarks(); quantityPlanVerifyButton(); quantityAiRenderReview(c.totals, quantityStore());
     }
     function quantityPlanReset() {
       quantityPlan = null;
@@ -3045,10 +3059,11 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function quantityPlanRenderMarks() {
       const p = quantityPlan, host = document.getElementById('quantityPlanMarks'); if (!p || !host) return;
-      host.innerHTML = p.markers.filter(m => !p.hidden[m.cat]).map(m => `<div data-mk="${m.id}" title="${officialFinalEscape(m.cat)}${m.manual ? ' (added)' : ''} — tap to ${m.on ? 'remove' : 'restore'}" style="position:absolute;left:${m.x * p.w}px;top:${m.y * p.h}px;width:var(--mk);height:var(--mk);margin:calc(var(--mk)/-2) 0 0 calc(var(--mk)/-2);border-radius:50%;box-sizing:border-box;border:calc(var(--mk)/6) ${m.on ? 'solid' : 'dashed'} ${m.on ? QUANTITY_AI_COLORS[m.cat] || '#111' : '#64748B'};background:${m.on ? (QUANTITY_AI_COLORS[m.cat] || '#111') + '33' : 'transparent'};opacity:${m.on ? 1 : 0.55};cursor:pointer;"></div>`).join('');
+      host.innerHTML = p.markers.filter(m => !p.hidden[m.cat]).map(m => `<div data-mk="${m.id}" title="${officialFinalEscape(m.cat)}${m.manual ? ' (added)' : ''} — tap to ${m.on ? 'remove' : 'restore'}" style="position:absolute;left:${m.x * p.w}px;top:${m.y * p.h}px;width:var(--mk);height:var(--mk);margin:calc(var(--mk)/-2) 0 0 calc(var(--mk)/-2);border-radius:50%;box-sizing:border-box;border:calc(var(--mk)/6) ${m.on ? 'solid' : 'dashed'} ${m.on ? quantityAiColor(m.cat) : '#64748B'};background:${m.on ? (quantityAiColor(m.cat)) + '33' : 'transparent'};opacity:${m.on ? 1 : 0.55};cursor:pointer;"></div>`).join('');
       const cache = quantityAiCache[`${quantityChecklistTemplateType}|${quantityChecklistTemplateSystem}`]; if (cache) cache.markers = p.markers;
       const counts = quantityPlanCounts(); const legend = document.getElementById('quantityPlanLegend');
-      if (legend) legend.innerHTML = QUANTITY_AI_CATEGORIES.filter(([cat]) => p.markers.some(m => m.cat === cat)).map(([cat, label]) => `<button type="button" onclick="quantityPlanToggleCat('${cat}')" title="Show / hide" style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid #CBD5E1;border-radius:999px;background:${p.hidden[cat] ? '#F1F5F9' : '#fff'};font-size:11px;cursor:pointer;opacity:${p.hidden[cat] ? 0.5 : 1};"><span style="width:9px;height:9px;border-radius:50%;background:${QUANTITY_AI_COLORS[cat]};"></span>${officialFinalEscape(label)} <strong>${counts[cat] || 0}</strong></button>`).join('');
+      const addSel = document.getElementById('quantityPlanAdd'); if (addSel) { const cur = addSel.value; const names = [...new Set(p.markers.map(m => m.cat))]; addSel.innerHTML = '<option value="">— pan only</option>' + names.map(n => `<option value="${officialFinalEscape(n)}">+ ${officialFinalEscape(n)}</option>`).join(''); if (names.includes(cur)) addSel.value = cur; }
+      if (legend) legend.innerHTML = [...new Set(p.markers.map(m => m.cat))].map(cat => [cat, cat]).map(([cat, label]) => `<button type="button" data-cat="${officialFinalEscape(cat)}" onclick="quantityPlanToggleCat(this.dataset.cat)" title="Show / hide" style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid #CBD5E1;border-radius:999px;background:${p.hidden[cat] ? '#F1F5F9' : '#fff'};font-size:11px;cursor:pointer;opacity:${p.hidden[cat] ? 0.5 : 1};"><span style="width:9px;height:9px;border-radius:50%;background:${quantityAiColor(cat)};"></span>${officialFinalEscape(label)} <strong>${counts[cat] || 0}</strong></button>`).join('');
       if (quantityAiLastTotals && quantityAiReview) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
     }
     function quantityPlanToggleCat(cat) { if (!quantityPlan) return; quantityPlan.hidden[cat] = !quantityPlan.hidden[cat]; quantityPlanRenderMarks(); }

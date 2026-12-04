@@ -76,7 +76,7 @@ export default async (request) => {
     const response = await fetch(`${AI_BASE}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(24000), headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(adaptPayload('chat/completions', {
       model: MODEL, ...(/^(gpt-[6-9]|o\d)/.test(MODEL) ? { reasoning_effort: process.env.OPENAI_TAKEOFF_EFFORT || 'low', max_completion_tokens: input.locate ? 8000 : 4000 } : { temperature: 0, seed: 50, max_tokens: 700 }), response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM + (input.locate ? LOCATE : '') }, { role: 'user', content: [
-        { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 500)}\nFirst image: whole sheet. Second image: the ${part <= 4 ? PART_NAME[part] + ' quarter' : `tile ${part - 4} of a 3x3 grid (left-to-right, top-to-bottom)`} — count only here.` },
+        { type: 'text', text: `Takeoff request: ${String(input.request || '').slice(0, 3000)}\nFirst image: whole sheet. Second image: the ${part <= 4 ? PART_NAME[part] + ' quarter' : `tile ${part - 4} of a 3x3 grid (left-to-right, top-to-bottom)`} — count only here.` },
         { type: 'image_url', image_url: { url: whole, detail: 'low' } },
         { type: 'image_url', image_url: { url: quarter, detail: 'high' } },
         ...legendImages.flatMap(url => [{ type: 'text', text: 'Next image: a LEGEND / SYMBOL LIST sheet of this project. Identify symbols only by it.' }, { type: 'image_url', image_url: { url, detail: 'high' } }])
