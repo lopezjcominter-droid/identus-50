@@ -16,6 +16,10 @@
   #chx { left: 0; right: 0; height: 1px; } #chy { top: 0; bottom: 0; width: 1px; }
   .grp { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-left: 1px solid #475569; }
   .grp i { font-style: normal; font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: .04em; }
+  .meas-line { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+  .meas-lbl { position: absolute; z-index: 3; transform: translate(-50%, -130%); background: #DC2626; color: #fff; font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 6px; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .meas-dot { position: absolute; z-index: 3; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #DC2626; border: 2px solid #fff; pointer-events: none; }
+  #scaleLbl { font-size: 11px; color: #FCD34D; }
   #zoomLabel { font-size: 12px; min-width: 42px; text-align: center; }
   #pages { padding: 70px 8px 40px; touch-action: pan-x pan-y; transform-origin: 0 0; }
   .pg { margin: 0 auto 12px; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.35); position: relative; overflow: hidden; }
@@ -35,6 +39,12 @@
   <span class="grp"><i>Cursor</i>
     <button type="button" id="toolHand" class="on" title="Hand: drag to move (click again to turn off)">✋</button>
     <button type="button" id="toolCross" title="Crosshair: lines follow the pointer (click again to turn off)">✚</button>
+  </span>
+  <span class="grp"><i>Measure</i>
+    <button type="button" id="toolCalib" title="Calibrate: click two points of a known distance, then type the real length">📐 Calibrate</button>
+    <button type="button" id="toolRuler" title="Ruler: click two points to measure">📏 Ruler</button>
+    <button type="button" id="measClear" title="Remove the measurements from the screen">✖</button>
+    <span id="scaleLbl">not calibrated</span>
   </span>
   <span class="grp"><i>Zoom</i>
     <button type="button" id="zoomOut" title="Zoom out">−</button>
@@ -227,14 +237,63 @@
 
   // Mouse: drag the sheet with the hand to move around (touch keeps its own scrolling).
   let hand = null, tool = 'hand';
-  const setTool = t => { tool = t; holder.style.cursor = t === 'hand' ? 'grab' : t === 'cross' ? 'crosshair' : 'default'; $('toolHand').classList.toggle('on', t === 'hand'); $('toolCross').classList.toggle('on', t === 'cross'); if (t !== 'cross') { $('chx').style.display = $('chy').style.display = 'none'; } };
-  $('toolHand').onclick = () => setTool(tool === 'hand' ? 'none' : 'hand'); $('toolCross').onclick = () => setTool(tool === 'cross' ? 'none' : 'cross');
-  holder.addEventListener('pointermove', e => { if (tool !== 'cross' || e.pointerType !== 'mouse') return; $('chx').style.display = $('chy').style.display = 'block'; $('chx').style.top = `${e.clientY}px`; $('chy').style.left = `${e.clientX}px`; });
+  const TOOLS = { hand: 'toolHand', cross: 'toolCross', ruler: 'toolRuler', calib: 'toolCalib' }, CURSOR = { hand: 'grab', cross: 'crosshair', ruler: 'crosshair', calib: 'crosshair', none: 'default' };
+  const setTool = t => { tool = t; cancelPending(); Object.entries(TOOLS).forEach(([k, id]) => $(id).classList.toggle('on', t === k)); holder.style.cursor = CURSOR[t] || 'default'; if (t !== 'cross') { $('chx').style.display = $('chy').style.display = 'none'; } };
+  Object.entries(TOOLS).forEach(([k, id]) => { $(id).onclick = () => setTool(tool === k ? 'none' : k); });
+  holder.addEventListener('pointermove', e => { if (!['cross', 'ruler', 'calib'].includes(tool) || e.pointerType !== 'mouse') return; $('chx').style.display = $('chy').style.display = 'block'; $('chx').style.top = `${e.clientY}px`; $('chy').style.left = `${e.clientX}px`; });
   holder.addEventListener('pointerleave', () => { $('chx').style.display = $('chy').style.display = 'none'; });
   holder.addEventListener('pointerdown', e => { if (tool !== 'hand' || e.pointerType !== 'mouse' || e.button !== 0) return; hand = { x: e.clientX, y: e.clientY, sx: window.scrollX, sy: window.scrollY }; holder.setPointerCapture(e.pointerId); holder.style.cursor = 'grabbing'; e.preventDefault(); });
   holder.addEventListener('pointermove', e => { if (!hand) return; window.scrollTo(hand.sx - (e.clientX - hand.x), hand.sy - (e.clientY - hand.y)); });
-  const dropHand = () => { hand = null; holder.style.cursor = tool === 'hand' ? 'grab' : tool === 'cross' ? 'crosshair' : 'default'; scheduleDetail(); };
+  const dropHand = () => { hand = null; holder.style.cursor = CURSOR[tool] || 'default'; scheduleDetail(); };
   holder.addEventListener('pointerup', dropHand); holder.addEventListener('pointercancel', dropHand); holder.style.cursor = 'grab';
+
+
+  // Measuring: Calibrate (two points of a known length) sets the scale of the sheet; Ruler measures with it.
+  // Positions are kept as fractions of the page, so they stay put at any zoom.
+  const SCALE_KEY = 'pdfScale:' + location.hash.split('#')[1];
+  let ftPerPt = 0, metric = false; try { const sv = JSON.parse(localStorage.getItem(SCALE_KEY) || 'null'); if (sv && sv.ftPerPt > 0) { ftPerPt = sv.ftPerPt; metric = !!sv.metric; } } catch (_) {}
+  const fmtLen = ft => { if (metric) return `${(ft * 0.3048).toFixed(2)} m`; const t = Math.round(ft * 12 * 8) / 8; let f = Math.floor(t / 12), inch = t - f * 12; if (inch >= 11.9999) { f += 1; inch = 0; } return `${f}'-${Number.isInteger(inch) ? inch : inch.toFixed(2).replace(/0+$/, '')}" (${ft.toFixed(2)} ft)`; };
+  const showScale = () => { $('scaleLbl').textContent = ftPerPt ? `Scale 1 in = ${metric ? (ftPerPt * 72 * 0.3048).toFixed(2) + ' m' : (ftPerPt * 72).toFixed(2) + ' ft'}` : 'not calibrated'; $('scaleLbl').style.color = ftPerPt ? '#86EFAC' : '#FCD34D'; };
+  showScale();
+  const parseLen = raw => {
+    const t = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' '); let m;
+    if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(?:'|ft|feet|foot)\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in|inch|inches)?)?$/))) return { ft: +m[1] + (+m[2] || 0) / 12, metric: false };
+    if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(in|inch|inches|")$/))) return { ft: +m[1] / 12, metric: false };
+    if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(m|meter|meters|metre|metres|cm|mm|yd|yards?)$/))) { const k = { m: 1, meter: 1, meters: 1, metre: 1, metres: 1, cm: 0.01, mm: 0.001, yd: 0.9144, yard: 0.9144, yards: 0.9144 }[m[2]]; return { ft: +m[1] * k / 0.3048, metric: /^(m|me|cm|mm)/.test(m[2]) }; }
+    if ((m = t.match(/^(\d+(?:\.\d+)?)$/))) return { ft: +m[1], metric: false };
+    return null;
+  };
+  const pageAt = (x, y) => boxes.find(b => { const r = b.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+  const frac = (box, x, y) => { const r = box.getBoundingClientRect(); return [(x - r.left) / r.width, (y - r.top) / r.height]; };
+  const ptsBetween = (box, a, b) => { const ratio = sizes[boxes.indexOf(box)]; return Math.hypot((b[0] - a[0]) * base.width, (b[1] - a[1]) * base.width * ratio); };
+  let pending = null; const drawn = [];
+  function makeLine(box) { const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'meas-line'); svg.setAttribute('viewBox', '0 0 1 1'); svg.setAttribute('preserveAspectRatio', 'none'); const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line'); ln.setAttribute('stroke', '#DC2626'); ln.setAttribute('stroke-width', '2'); ln.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(ln); box.appendChild(svg); return ln; }
+  const dot = (box, f) => { const d = document.createElement('div'); d.className = 'meas-dot'; d.style.left = `${f[0] * 100}%`; d.style.top = `${f[1] * 100}%`; box.appendChild(d); return d; };
+  const lbl = (box, f, text) => { const d = document.createElement('div'); d.className = 'meas-lbl'; d.style.left = `${f[0] * 100}%`; d.style.top = `${f[1] * 100}%`; d.textContent = text; box.appendChild(d); return d; };
+  const setLine = (ln, a, b) => { ln.setAttribute('x1', a[0]); ln.setAttribute('y1', a[1]); ln.setAttribute('x2', b[0]); ln.setAttribute('y2', b[1]); };
+  function cancelPending() { if (pending) { pending.els.forEach(el => el.remove()); pending = null; } }
+  function clearMeasures() { cancelPending(); drawn.splice(0).forEach(g => g.forEach(el => el.remove())); }
+  $('measClear').onclick = clearMeasures;
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') cancelPending(); });
+  holder.addEventListener('click', e => {
+    if (tool !== 'ruler' && tool !== 'calib') return; const box = pageAt(e.clientX, e.clientY); if (!box) return; const f = frac(box, e.clientX, e.clientY);
+    if (!pending || pending.box !== box) { cancelPending(); const ln = makeLine(box); setLine(ln, f, f); pending = { box, a: f, ln, els: [ln.ownerSVGElement, dot(box, f)], live: null }; return; }
+    const a = pending.a, b = f, pts = ptsBetween(box, a, b); const live = pending.live; live?.remove(); const els = [...pending.els.filter(el => el !== live), dot(box, b)]; pending = null;
+    if (pts < 2) { els.forEach(el => el.remove()); return; }
+    if (tool === 'calib') {
+      const ans = window.prompt('Real length between the two points\n(examples: 10 ft · 10\'6" · 120 in · 3.5 m · 50 cm)', '');
+      els.forEach(el => el.remove()); if (ans === null) return; const v = parseLen(ans); if (!v || !(v.ft > 0)) { alert('I could not read that length. Try "10 ft", "10\'6\\"", "3.5 m".'); return; }
+      ftPerPt = v.ft / pts; metric = v.metric; try { localStorage.setItem(SCALE_KEY, JSON.stringify({ ftPerPt, metric })); } catch (_) {} showScale(); setTool('ruler'); return;
+    }
+    const text = ftPerPt ? fmtLen(pts * ftPerPt) : `${(pts / 72).toFixed(2)} in on paper · not calibrated`;
+    drawn.push([...els, lbl(box, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], text)]);
+  });
+  holder.addEventListener('pointermove', e => {
+    if (!pending || (tool !== 'ruler' && tool !== 'calib')) return; const f = frac(pending.box, e.clientX, e.clientY); setLine(pending.ln, pending.a, f);
+    if (!pending.live) pending.live = lbl(pending.box, f, ''); pending.live.style.left = `${f[0] * 100}%`; pending.live.style.top = `${f[1] * 100}%`;
+    const pts = ptsBetween(pending.box, pending.a, f); pending.live.textContent = ftPerPt && tool === 'ruler' ? fmtLen(pts * ftPerPt) : `${(pts / 72).toFixed(2)} in on paper`;
+    if (!pending.els.includes(pending.live)) pending.els.push(pending.live);
+  });
 
   boxes[citedPage - 1].dataset.near = '1';
   await renderBase(boxes[citedPage - 1]);
