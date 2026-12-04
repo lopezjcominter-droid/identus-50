@@ -119,28 +119,35 @@
         uploaded = await readAndCompressPhotos(picked, 0.7, userName());
       }
       const signalDropped = uploaded && uploaded.some(u => String(u).startsWith('data:'));
-      if (!navigator.onLine || signalDropped) {
+      if (editing && isPending(editing)) { note('This issue is waiting for signal to upload. Edit it after it syncs.'); return; }
+      if ((!navigator.onLine || signalDropped) && !editing) {
         // No signal: keep the issue and its photos on this device until it reconnects.
         const photos = uploaded || await Promise.all(picked.map(f => compressImage(f, 0.7)));
         const fields = { unit_id: u.id && /^[0-9a-f-]{36}$/i.test(u.id) ? u.id : null, apt: u.apt, building: u.building, floor: u.floor, issue_type: type, description: document.getElementById('fiDesc')?.value.trim() || null };
         const item = { id: 'pending-' + Date.now(), project_id: pid(), fields, photos, created_by_name: userName(), created_at: new Date().toISOString() };
         await qOp(st => st.put(item));
         issues.unshift({ ...fields, id: item.id, photos, status: 'open', created_by_name: item.created_by_name, created_at: item.created_at, _pending: true });
-        note(editing ? '📴 Copy saved on this device — it will upload when the signal returns' : '📴 Saved on this device — it will upload when the signal returns');
+        note('📴 Saved on this device — it will upload when the signal returns');
         picked = []; keptPhotos = []; rerender(); return;
       }
       if (signalDropped) throw new Error('the signal dropped while uploading photos; try again');
       const urls = uploaded || (picked.length ? await readAndCompressPhotos(picked, 0.7, userName()) : []);
       const fields = { unit_id: u.id && /^[0-9a-f-]{36}$/i.test(u.id) ? u.id : null, apt: u.apt, building: u.building, floor: u.floor, issue_type: type, description: document.getElementById('fiDesc')?.value.trim() || null, photos: [...keptPhotos, ...urls] };
-      // Editing never changes the original: the change is saved as a new issue (a copy with the edit).
-      const { data, error } = await client().from('field_issues').insert({ ...fields, project_id: pid(), created_by_name: userName() }).select().single();
-      if (error) throw error;
-      issues.unshift(data);
-      note(editing ? 'Saved as a new issue — the original was not changed' : 'Issue saved');
+      if (editing) {
+        const { data, error } = await client().from('field_issues').update(fields).eq('id', editing).select().single();
+        if (error) throw error;
+        issues = issues.map(x => x.id === editing ? data : x);
+        note('Issue updated');
+      } else {
+        const { data, error } = await client().from('field_issues').insert({ ...fields, project_id: pid(), created_by_name: userName() }).select().single();
+        if (error) throw error;
+        issues.unshift(data);
+        note('Issue saved');
+      }
       picked = []; keptPhotos = []; editing = null;
       rerender();
     } catch (error) { note(`❌ Could not save: ${error.message || 'connection error'}`); }
-    finally { if (btn) { btn.disabled = false; btn.textContent = editing ? 'Save as new copy' : 'Save issue'; } }
+    finally { if (btn) { btn.disabled = false; btn.textContent = editing ? 'Save changes' : 'Save issue'; } }
   };
 
   // ---------- actions ----------
@@ -346,7 +353,7 @@
     document.getElementById('fiUnitSearch').value = idx >= 0 ? unitLabel(list[idx]) : i.apt;
     document.getElementById('fiType').value = i.issue_type;
     document.getElementById('fiDesc').value = i.description || '';
-    document.getElementById('fiSaveBtn').textContent = 'Save as new copy';
+    document.getElementById('fiSaveBtn').textContent = 'Save changes';
     let cancel = document.getElementById('fiCancelEdit');
     if (!cancel) { cancel = document.createElement('button'); cancel.type = 'button'; cancel.id = 'fiCancelEdit'; cancel.className = 'btn btn-secondary'; cancel.textContent = 'Cancel edit'; cancel.onclick = () => { editing = null; keptPhotos = []; picked = []; rerender(); }; f.appendChild(cancel); }
     preview();
