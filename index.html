@@ -1452,13 +1452,14 @@ Object.assign(APP_TRANSLATIONS.en, {
     const PP_IDS = ['ppStructure', 'ppBox', 'ppWiring', 'ppScope', 'ppCommon', 'ppTwoLevel'];
     function projectProfile() { try { return JSON.parse(localStorage.getItem('cfg_profile_' + PROJECT_ID) || '{}') || {}; } catch (_) { return {}; } }
     function projectProfileLoad() {
-      const p = projectProfile(); PP_IDS.forEach(id => { const el = document.getElementById(id); if (el) el.value = p[id] || ''; });
-      const hint = document.getElementById('projectProfileHint'); if (hint) hint.textContent = PP_IDS.every(id => p[id]) ? '' : '· please answer before the first AI count';
+      const p = projectProfile(); const admin = typeof quantityIsAdmin === 'function' ? quantityIsAdmin() : true; PP_IDS.forEach(id => { const el = document.getElementById(id); if (el) { el.value = p[id] || ''; el.disabled = !admin; } });
+      const hint = document.getElementById('projectProfileHint'); if (hint) hint.textContent = PP_IDS.every(id => p[id]) ? (admin ? '' : '· only admins can edit') : (admin ? '· please answer before the first AI count' : '· an admin must answer these');
     }
     function projectProfileSave() {
       const p = {}; PP_IDS.forEach(id => { p[id] = document.getElementById(id)?.value || ''; });
       try { localStorage.setItem('cfg_profile_' + PROJECT_ID, JSON.stringify(p)); } catch (_) {}
       projectProfileLoad();
+      if (sbClient && !LOCAL_PROJECT_MODE) sbClient.from('projects').update({ profile: p }).eq('id', PROJECT_ID).then(({ error }) => { if (error && typeof toast === 'function') toast('⚠️ Project profile saved only on this device (Supabase column "profile" missing or no permission)'); });
     }
     function projectProfileText() {
       const p = projectProfile(); if (!PP_IDS.some(id => p[id])) return '';
@@ -1486,7 +1487,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         // Reuse the project-catalog request started by the selector when both
         // startup paths run together; avoid two reads of the same table.
         if (!setupProjectCatalogRequest) {
-          setupProjectCatalogRequest = sbClient.from('projects').select('id,name,address').order('name', { ascending: true })
+          setupProjectCatalogRequest = sbClient.from('projects').select('*').order('name', { ascending: true })
             .then(({ data }) => Array.isArray(data) ? data : [])
             .catch(() => []);
         }
@@ -1499,6 +1500,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           name: data.name && data.name !== 'Identus 50' ? data.name : '',
           address: data.address && data.address !== '123 Biscayne Ave' ? data.address : ''
         };
+        if (data && data.profile && typeof data.profile === 'object' && Object.keys(data.profile).length) { try { localStorage.setItem('cfg_profile_' + PROJECT_ID, JSON.stringify(data.profile)); } catch (_) {} }
         projectInfoLoaded = true;
         applyProjectName();
       } catch (e) { projectInfoLoaded = true; applyProjectName(); console.warn('loadSharedProject', e); }
@@ -8557,7 +8559,7 @@ animateModalClose('projectSetupModal', () => { document.getElementById('projectS
           // Supabase client is starting. Share one request instead of
           // downloading the project catalog twice.
           if (!setupProjectCatalogRequest) {
-            setupProjectCatalogRequest = sbClient.from('projects').select('id,name,address').order('name', { ascending: true })
+            setupProjectCatalogRequest = sbClient.from('projects').select('*').order('name', { ascending: true })
               .then(({ data }) => Array.isArray(data) ? data : [])
               .catch(() => []);
           }
