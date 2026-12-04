@@ -14,6 +14,8 @@
   #bar button.on { background: #FDE68A; box-shadow: inset 0 0 0 2px #F59E0B; }
   #chx, #chy { position: fixed; z-index: 5; pointer-events: none; background: rgba(220,38,38,.75); display: none; }
   #chx { left: 0; right: 0; height: 1px; } #chy { top: 0; bottom: 0; width: 1px; }
+  .grp { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-left: 1px solid #475569; }
+  .grp i { font-style: normal; font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: .04em; }
   #zoomLabel { font-size: 12px; min-width: 42px; text-align: center; }
   #pages { padding: 70px 8px 40px; touch-action: pan-x pan-y; transform-origin: 0 0; }
   .pg { margin: 0 auto 12px; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.35); position: relative; overflow: hidden; }
@@ -30,12 +32,16 @@
   <button type="button" id="prev">‹</button>
   <span><input id="pageInput" type="number" min="1" value="1"> / <span id="total">…</span></span>
   <button type="button" id="next">›</button>
-  <button type="button" id="toolHand" class="on" title="Hand: drag to move">✋</button>
-  <button type="button" id="toolCross" title="Crosshair: lines follow the pointer">✚</button>
-  <button type="button" id="zoomOut">−</button>
-  <span id="zoomLabel">100%</span>
-  <button type="button" id="zoomIn">+</button>
-  <button type="button" id="fit">Fit</button>
+  <span class="grp"><i>Cursor</i>
+    <button type="button" id="toolHand" class="on" title="Hand: drag to move (click again to turn off)">✋</button>
+    <button type="button" id="toolCross" title="Crosshair: lines follow the pointer (click again to turn off)">✚</button>
+  </span>
+  <span class="grp"><i>Zoom</i>
+    <button type="button" id="zoomOut" title="Zoom out">−</button>
+    <span id="zoomLabel">100%</span>
+    <button type="button" id="zoomIn" title="Zoom in">+</button>
+    <button type="button" id="fit">Fit</button>
+  </span>
   <button type="button" id="download">Download</button>
 </div>
 <div id="chx"></div><div id="chy"></div>
@@ -221,13 +227,13 @@
 
   // Mouse: drag the sheet with the hand to move around (touch keeps its own scrolling).
   let hand = null, tool = 'hand';
-  const setTool = t => { tool = t; $('toolHand').classList.toggle('on', t === 'hand'); $('toolCross').classList.toggle('on', t === 'cross'); holder.style.cursor = t === 'hand' ? 'grab' : 'crosshair'; if (t !== 'cross') { $('chx').style.display = $('chy').style.display = 'none'; } };
-  $('toolHand').onclick = () => setTool('hand'); $('toolCross').onclick = () => setTool('cross');
+  const setTool = t => { tool = t; holder.style.cursor = t === 'hand' ? 'grab' : t === 'cross' ? 'crosshair' : 'default'; $('toolHand').classList.toggle('on', t === 'hand'); $('toolCross').classList.toggle('on', t === 'cross'); if (t !== 'cross') { $('chx').style.display = $('chy').style.display = 'none'; } };
+  $('toolHand').onclick = () => setTool(tool === 'hand' ? 'none' : 'hand'); $('toolCross').onclick = () => setTool(tool === 'cross' ? 'none' : 'cross');
   holder.addEventListener('pointermove', e => { if (tool !== 'cross' || e.pointerType !== 'mouse') return; $('chx').style.display = $('chy').style.display = 'block'; $('chx').style.top = `${e.clientY}px`; $('chy').style.left = `${e.clientX}px`; });
   holder.addEventListener('pointerleave', () => { $('chx').style.display = $('chy').style.display = 'none'; });
   holder.addEventListener('pointerdown', e => { if (tool !== 'hand' || e.pointerType !== 'mouse' || e.button !== 0) return; hand = { x: e.clientX, y: e.clientY, sx: window.scrollX, sy: window.scrollY }; holder.setPointerCapture(e.pointerId); holder.style.cursor = 'grabbing'; e.preventDefault(); });
   holder.addEventListener('pointermove', e => { if (!hand) return; window.scrollTo(hand.sx - (e.clientX - hand.x), hand.sy - (e.clientY - hand.y)); });
-  const dropHand = () => { hand = null; holder.style.cursor = tool === 'hand' ? 'grab' : 'crosshair'; scheduleDetail(); };
+  const dropHand = () => { hand = null; holder.style.cursor = tool === 'hand' ? 'grab' : tool === 'cross' ? 'crosshair' : 'default'; scheduleDetail(); };
   holder.addEventListener('pointerup', dropHand); holder.addEventListener('pointercancel', dropHand); holder.style.cursor = 'grab';
 
   boxes[citedPage - 1].dataset.near = '1';
