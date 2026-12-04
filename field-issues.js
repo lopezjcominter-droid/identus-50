@@ -119,35 +119,28 @@
         uploaded = await readAndCompressPhotos(picked, 0.7, userName());
       }
       const signalDropped = uploaded && uploaded.some(u => String(u).startsWith('data:'));
-      if ((!navigator.onLine || signalDropped) && !editing) {
+      if (!navigator.onLine || signalDropped) {
         // No signal: keep the issue and its photos on this device until it reconnects.
         const photos = uploaded || await Promise.all(picked.map(f => compressImage(f, 0.7)));
         const fields = { unit_id: u.id && /^[0-9a-f-]{36}$/i.test(u.id) ? u.id : null, apt: u.apt, building: u.building, floor: u.floor, issue_type: type, description: document.getElementById('fiDesc')?.value.trim() || null };
         const item = { id: 'pending-' + Date.now(), project_id: pid(), fields, photos, created_by_name: userName(), created_at: new Date().toISOString() };
         await qOp(st => st.put(item));
         issues.unshift({ ...fields, id: item.id, photos, status: 'open', created_by_name: item.created_by_name, created_at: item.created_at, _pending: true });
-        note('📴 Saved on this device — it will upload when the signal returns');
+        note(editing ? '📴 Copy saved on this device — it will upload when the signal returns' : '📴 Saved on this device — it will upload when the signal returns');
         picked = []; keptPhotos = []; rerender(); return;
       }
-      if (editing && isPending(editing)) { note('This issue is waiting for signal to upload. Edit it after it syncs.'); return; }
       if (signalDropped) throw new Error('the signal dropped while uploading photos; try again');
       const urls = uploaded || (picked.length ? await readAndCompressPhotos(picked, 0.7, userName()) : []);
       const fields = { unit_id: u.id && /^[0-9a-f-]{36}$/i.test(u.id) ? u.id : null, apt: u.apt, building: u.building, floor: u.floor, issue_type: type, description: document.getElementById('fiDesc')?.value.trim() || null, photos: [...keptPhotos, ...urls] };
-      if (editing) {
-        const { data, error } = await client().from('field_issues').update(fields).eq('id', editing).select().single();
-        if (error) throw error;
-        issues = issues.map(x => x.id === editing ? data : x);
-        note('Issue updated');
-      } else {
-        const { data, error } = await client().from('field_issues').insert({ ...fields, project_id: pid(), created_by_name: userName() }).select().single();
-        if (error) throw error;
-        issues.unshift(data);
-        note('Issue saved');
-      }
+      // Editing never changes the original: the change is saved as a new issue (a copy with the edit).
+      const { data, error } = await client().from('field_issues').insert({ ...fields, project_id: pid(), created_by_name: userName() }).select().single();
+      if (error) throw error;
+      issues.unshift(data);
+      note(editing ? 'Saved as a new issue — the original was not changed' : 'Issue saved');
       picked = []; keptPhotos = []; editing = null;
       rerender();
     } catch (error) { note(`❌ Could not save: ${error.message || 'connection error'}`); }
-    finally { if (btn) { btn.disabled = false; btn.textContent = 'Save issue'; } }
+    finally { if (btn) { btn.disabled = false; btn.textContent = editing ? 'Save as new copy' : 'Save issue'; } }
   };
 
   // ---------- actions ----------
@@ -171,12 +164,15 @@
     m.innerHTML = `<div class="fi-modal-box">
         <h3>Close issue · Unit ${esc(i.apt)}</h3>
         <div class="fi-muted fi-small">${esc(i.issue_type)}${i.description ? ' — ' + esc(i.description) : ''}</div>
-        <label>What was done to resolve it? *<textarea id="fiResNote" class="form-input" rows="3" placeholder="Describe the correction"></textarea></label>
+        <label>What was done to resolve it? *<textarea id="fiResNote" class="form-input" rows="3" placeholder="Describe the correction" oninput="document.getElementById('fiResErr').style.display='none'"></textarea></label>
+        <div id="fiResErr" style="display:none;color:#B91C1C;font-size:12px;margin:-4px 0 6px;">⚠ Write a short note about how it was resolved.</div>
+        <div class="fi-muted fi-small">Photo (optional)</div>
         <div class="fi-photo-btns">
           <label class="btn btn-secondary">📷 Take photo<input type="file" accept="image/*" capture="environment" multiple hidden onchange="fiProofPick(this)"></label>
           <label class="btn btn-secondary">📁 Upload<input type="file" accept="image/*" multiple hidden onchange="fiProofPick(this)"></label>
         </div>
         <div id="fiProofPreview" class="fi-thumbs"></div>
+        <div id="fiNoPhoto" style="display:none;padding:8px 10px;margin:8px 0;border:1px solid #FCD34D;border-radius:8px;background:#FFFBEB;color:#92400E;font-size:12px;">No photo added. Close this issue without a photo?<div style="display:flex;gap:6px;margin-top:6px;"><button type="button" class="btn btn-primary" onclick="fiResolveSave(true)">Yes, close without photo</button><button type="button" class="btn btn-secondary" onclick="document.getElementById('fiNoPhoto').style.display='none'">Add a photo</button></div></div>
         <div class="fi-modal-actions"><button type="button" class="btn btn-secondary" onclick="fiResolveCancel()">Cancel</button><button type="button" class="btn btn-primary" id="fiResSave" onclick="fiResolveSave()">✓ Close issue</button></div>
       </div>`;
     document.body.appendChild(m);
@@ -185,21 +181,21 @@
   window.fiProofPick = input => { proof = proof.concat(Array.from(input.files || [])); input.value = ''; proofPreview(); };
   window.fiProofUnpick = k => { proof.splice(k, 1); proofPreview(); };
   window.fiResolveCancel = () => { resolving = null; proof = []; document.getElementById('fiResolveModal')?.remove(); };
-  window.fiResolveSave = async () => {
+  window.fiResolveSave = async force => {
     const i = issues.find(x => x.id === resolving); if (!i) return window.fiResolveCancel();
     const text = document.getElementById('fiResNote')?.value.trim();
-    if (!text) { note('Write a note explaining how it was resolved'); return; }
-    if (!proof.length) { note('Add at least one photo as proof'); return; }
+    if (!text) { const err = document.getElementById('fiResErr'); if (err) err.style.display = 'block'; document.getElementById('fiResNote')?.focus(); return; }
+    if (!proof.length && force !== true) { const warn = document.getElementById('fiNoPhoto'); if (warn) warn.style.display = 'block'; return; }
     if (!navigator.onLine) { note('No signal: connect to close this issue'); return; }
     const btn = document.getElementById('fiResSave'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     try {
       window.__photoUploadDeferred = false;
-      const urls = await readAndCompressPhotos(proof, 0.7, userName());
+      const urls = proof.length ? await readAndCompressPhotos(proof, 0.7, userName()) : [];
       if (urls.some(u => String(u).startsWith('data:'))) throw new Error('the signal dropped while uploading photos; try again');
       const patch = { status: 'resolved', resolved_at: new Date().toISOString(), resolved_by_name: userName(), resolution_note: text, resolution_photos: urls };
       const { error } = await client().from('field_issues').update(patch).eq('id', i.id);
       if (error) throw new Error(/resolution_/.test(error.message) ? 'run the field issue resolution SQL in Supabase first' : error.message);
-      Object.assign(i, patch); window.fiResolveCancel(); note('✅ Issue closed with proof'); rerender();
+      Object.assign(i, patch); window.fiResolveCancel(); note(urls.length ? '✅ Issue closed with proof' : '✅ Issue closed'); rerender();
     } catch (e) { note(`❌ Could not close: ${e.message || 'connection error'}`); if (btn) { btn.disabled = false; btn.textContent = '✓ Close issue'; } }
   };
   window.fiDelete = async id => {
@@ -350,7 +346,7 @@
     document.getElementById('fiUnitSearch').value = idx >= 0 ? unitLabel(list[idx]) : i.apt;
     document.getElementById('fiType').value = i.issue_type;
     document.getElementById('fiDesc').value = i.description || '';
-    document.getElementById('fiSaveBtn').textContent = 'Save changes';
+    document.getElementById('fiSaveBtn').textContent = 'Save as new copy';
     let cancel = document.getElementById('fiCancelEdit');
     if (!cancel) { cancel = document.createElement('button'); cancel.type = 'button'; cancel.id = 'fiCancelEdit'; cancel.className = 'btn btn-secondary'; cancel.textContent = 'Cancel edit'; cancel.onclick = () => { editing = null; keptPhotos = []; picked = []; rerender(); }; f.appendChild(cancel); }
     preview();
