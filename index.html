@@ -2934,6 +2934,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const sym = String(item.symbol || '').trim(), tg = String(item.tag || '').trim(); const name = (tg && !quantityAiNorm(sym).split(' ').includes(quantityAiNorm(tg)) && !quantityAiNorm(sym).endsWith(quantityAiNorm(tg)) ? `${sym} ${tg}` : sym).trim(); const nk = quantityAiNorm(name);
       if (system === 'Rough-In' && /load\W*center|panel/i.test(name)) { const amps = (name.match(/(\d{2,3})\s*A\b/i) || [])[1]; return amps ? `${amps}A 1PH - 208/120V 3W MLO LOADCENTER` : 'LOADCENTER (VERIFY AMPS)'; }
       const hit = catalog.find(c => quantityAiNorm(c) === nk); if (hit) return hit;
+      if (system !== 'Rough-In' && /switch/i.test(name) && /4\W*way|\bS4\b/i.test(name)) return 'SWITCH - 4-WAY (S4) + COVER PLATE';
       if (system === 'Rough-In') {
         const D = QUANTITY_RI_DEFAULTS; const fb = /double|2\W*gang/i.test(name) ? D[1] : /3\W*gang|triple/i.test(name) ? D[2] : /4\W*gang|quad/i.test(name) ? D[3] : /fan/i.test(name) ? D[5] : /pancake/i.test(name) ? D[6] : /load\W*center|panel/i.test(name) ? D[7] : /round|octagon|ceiling|smoke|detector/i.test(name) ? D[4] : /ev charger/i.test(name) ? D[9] : /weatherproof|\bWP\b/i.test(name) ? D[10] : /single|gang|box|recept|switch|outlet|data/i.test(name) ? D[0] : '';
         if (fb) return fb;
@@ -2945,10 +2946,10 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityAiTabContext(system) {
       const map = {
         'Rough-In': 'ROUGH-IN takeoff: count BOXES, not devices. One box per location: wall devices (receptacles, switches, dimmers, data outlets, horn/strobes) sharing one location are ONE multi-gang box (2 devices side by side = DOUBLE GANG, 3 = 3-GANG, 4 = 4-GANG, a lone device = SINGLE GANG); ceiling lights, smoke / CO / heat detectors = ROUND BOX; ceiling fans = FAN RATED JUNCTION BOX; wall lights = PANCAKE BOX; electrical panel = LOADCENTER; fire alarm water-flow / valve / control module connections = SINGLE GANG (FA MODULE). For the electrical panel read the amperage from the panel schedule or the panel label on the sheet and write it as "<amps>A 1PH - 208/120V 3W MLO LOADCENTER"; never guess it: if the amperage is not readable write "LOADCENTER (VERIFY AMPS)".',
-        'Trim-Out': 'TRIM-OUT takeoff. Count the devices that receive trim and cover plates: receptacles (GFCI, USB, dedicated), switches and dimmers, light fixtures, ceiling fans, smoke detectors. Name each symbol as in the legend.',
+        'Trim-Out': 'TRIM-OUT takeoff. Count the devices that receive trim and cover plates: receptacles (GFCI, USB, dedicated), switches and dimmers, light fixtures, ceiling fans, smoke detectors. Name each symbol as in the legend. SWITCH TYPES: there is NO double switch. Switches are only SINGLE POLE (S), 3-WAY (S3) and, in some cases, 4-WAY (S4); two switches in the same gang are two separate single-pole switches (or 3-way / 4-way, by their tag), each counted on its own.',
         'Fire Alarm': 'FIRE ALARM takeoff. Count ONLY fire alarm and life-safety devices: smoke, heat and CO detectors, smoke alarm + strobe, horn / strobes, pull stations. Ignore everything else.',
         Data: 'DATA takeoff. Count ONLY data / telecom / communication outlets and their boxes. Ignore everything else.',
-        Lighting: 'LIGHTING takeoff. Count ONLY light fixtures (by fixture tag) and the switches / dimmers that control them. Ignore receptacles and everything else.'
+        Lighting: 'LIGHTING takeoff. Count ONLY light fixtures (by fixture tag) and the switches / dimmers that control them. Ignore receptacles and everything else. SWITCH TYPES: there is NO double switch. Switches are only SINGLE POLE (S), 3-WAY (S3) and, in some cases, 4-WAY (S4); two switches in the same gang are two separate single-pole switches (or 3-way / 4-way, by their tag), each counted on its own.'
       };
       return map[system] || 'Count every electrical symbol on the plan (receptacles, switches, junction boxes, smoke detectors, data outlets, light fixtures).';
     }
