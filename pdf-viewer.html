@@ -22,7 +22,8 @@
   .meas-lbl b { margin-left: 8px; padding: 0 4px; border-radius: 4px; background: rgba(255,255,255,.25); }
   #loupe { position: fixed; z-index: 6; width: 150px; height: 150px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 4px 16px rgba(0,0,0,.5); pointer-events: none; display: none; }
   .meas-dot { position: absolute; z-index: 3; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #DC2626; border: 2px solid #fff; pointer-events: none; }
-  #scaleLbl { font-size: 11px; color: #FCD34D; }
+  #scaleSel { font-size: 12px; padding: 4px 6px; border-radius: 6px; border: none; max-width: 170px; }
+  .dsel line:not(.meas-hit) { stroke: #F59E0B; } .dsel polygon { fill: #F59E0B; }
   #zoomLabel { font-size: 12px; min-width: 42px; text-align: center; }
   #pages { padding: 70px 8px 40px; touch-action: pan-x pan-y; transform-origin: 0 0; }
   .pg { margin: 0 auto 12px; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.35); position: relative; overflow: hidden; }
@@ -47,7 +48,7 @@
     <button type="button" id="toolCalib" title="Calibrate: click two points of a known distance, then type the real length">📐 Calibrate</button>
     <button type="button" id="toolRuler" title="Ruler: click two points to measure">📏 Ruler</button>
     <button type="button" id="measClear" title="Remove the measurements from the screen">✖</button>
-    <span id="scaleLbl">not calibrated</span>
+    <select id="scaleSel" title="Scale of the sheet: pick a standard scale, type one, or use Calibrate"></select>
   </span>
   <span class="grp"><i>Zoom</i>
     <button type="button" id="zoomOut" title="Zoom out">−</button>
@@ -134,7 +135,7 @@
     box.innerHTML = `<span class="n">${n}</span>`;
     holder.appendChild(box); boxes.push(box); sizes.push(base.height / base.width);
   }
-  const sizeBoxes = () => { const w = pageWidth(); boxes.forEach((box, i) => { box.style.width = `${w}px`; box.style.height = `${w * sizes[i]}px`; }); $('zoomLabel').textContent = `${Math.round(zoom * 100)}%`; };
+  const sizeBoxes = () => { const w = pageWidth(); boxes.forEach((box, i) => { box.style.width = `${w}px`; box.style.height = `${w * sizes[i]}px`; }); $('zoomLabel').textContent = `${Math.round(zoom * 100)}%`; if (window.__dimRender) window.__dimRender(); };
   sizeBoxes();
 
   // Base drawing: fit width at screen resolution, drawn once per page and
@@ -251,13 +252,28 @@
   holder.addEventListener('pointerup', dropHand); holder.addEventListener('pointercancel', dropHand); holder.style.cursor = 'grab';
 
 
-  // Measuring: Calibrate (two points of a known length) sets the scale of the sheet; Ruler measures with it.
-  // Positions are kept as fractions of the page, so they stay put at any zoom.
+  // Measuring, drawn like a plan dimension: arrows at both ends, extension lines and a dimension line
+  // parallel to the measured segment (3 clicks: point A, point B, then where the dimension line goes).
+  // Points are kept in PDF points, so everything stays put at any zoom and updates if the scale changes.
+  const NS = 'http://www.w3.org/2000/svg', W0 = base.width, H0 = base.width * sizes[0];
   const SCALE_KEY = 'pdfScale:' + location.hash.split('#')[1];
   let ftPerPt = 0, metric = false; try { const sv = JSON.parse(localStorage.getItem(SCALE_KEY) || 'null'); if (sv && sv.ftPerPt > 0) { ftPerPt = sv.ftPerPt; metric = !!sv.metric; } } catch (_) {}
-  const fmtLen = ft => { if (metric) return `${(ft * 0.3048).toFixed(2)} m`; const t = Math.round(ft * 12 * 8) / 8; let f = Math.floor(t / 12), inch = t - f * 12; if (inch >= 11.9999) { f += 1; inch = 0; } return `${f}'-${Number.isInteger(inch) ? inch : inch.toFixed(2).replace(/0+$/, '')}" (${ft.toFixed(2)} ft)`; };
-  const showScale = () => { $('scaleLbl').textContent = ftPerPt ? `Scale 1 in = ${metric ? (ftPerPt * 72 * 0.3048).toFixed(2) + ' m' : (ftPerPt * 72).toFixed(2) + ' ft'}` : 'not calibrated'; $('scaleLbl').style.color = ftPerPt ? '#86EFAC' : '#FCD34D'; };
+  const PRESETS = [
+    ['Architectural', [['1/16" = 1\'-0"', 16], ['3/32" = 1\'-0"', 32 / 3], ['1/8" = 1\'-0"', 8], ['3/16" = 1\'-0"', 16 / 3], ['1/4" = 1\'-0"', 4], ['3/8" = 1\'-0"', 8 / 3], ['1/2" = 1\'-0"', 2], ['3/4" = 1\'-0"', 4 / 3], ['1" = 1\'-0"', 1], ['1 1/2" = 1\'-0"', 2 / 3], ['3" = 1\'-0"', 1 / 3]]],
+    ['Engineering', [['1" = 10\'', 10], ['1" = 20\'', 20], ['1" = 30\'', 30], ['1" = 40\'', 40], ['1" = 50\'', 50], ['1" = 60\'', 60], ['1" = 100\'', 100]]],
+    ['Metric', [['1:20', 20 / 12, 1], ['1:50', 50 / 12, 1], ['1:100', 100 / 12, 1], ['1:200', 200 / 12, 1], ['1:500', 500 / 12, 1]]]
+  ];
+  const flat = []; PRESETS.forEach(([, list]) => list.forEach(([name, ftIn, m]) => flat.push({ name, ftPerPt: ftIn / 72, metric: !!m })));
+  $('scaleSel').innerHTML = '<option value="">Scale: not set</option>' + PRESETS.map(([g, list]) => `<optgroup label="${g}">${list.map(([n]) => `<option value="p${flat.findIndex(f => f.name === n)}">${n}</option>`).join('')}</optgroup>`).join('') + '<option value="cal" hidden></option><option value="type">Type a scale…</option>';
+  const saveScale = () => { try { localStorage.setItem(SCALE_KEY, JSON.stringify({ ftPerPt, metric })); } catch (_) {} };
+  function showScale() {
+    const sel = $('scaleSel'); if (!ftPerPt) { sel.value = ''; return; }
+    const k = flat.findIndex(f => Math.abs(f.ftPerPt - ftPerPt) / ftPerPt < 0.005 && f.metric === metric);
+    if (k >= 0) { sel.value = 'p' + k; return; }
+    const o = sel.querySelector('option[value="cal"]'); o.hidden = false; o.textContent = `Calibrated: 1" = ${metric ? (ftPerPt * 72 * 0.3048).toFixed(2) + ' m' : (ftPerPt * 72).toFixed(2) + ' ft'}`; sel.value = 'cal';
+  }
   showScale();
+  const fmtLen = ft => { if (metric) return `${(ft * 0.3048).toFixed(2)} m`; const t = Math.round(ft * 12 * 8) / 8; let f = Math.floor(t / 12), inch = t - f * 12; if (inch >= 11.9999) { f += 1; inch = 0; } return `${f}'-${Number.isInteger(inch) ? inch : inch.toFixed(2).replace(/0+$/, '')}" (${ft.toFixed(2)} ft)`; };
   const parseLen = raw => {
     const t = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' '); let m;
     if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(?:'|ft|feet|foot)\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in|inch|inches)?)?$/))) return { ft: +m[1] + (+m[2] || 0) / 12, metric: false };
@@ -266,52 +282,74 @@
     if ((m = t.match(/^(\d+(?:\.\d+)?)$/))) return { ft: +m[1], metric: false };
     return null;
   };
+  const parseFrac = t => { const m = String(t).trim().match(/^(?:(\d+)\s+)?(\d+)\/(\d+)$|^(\d+(?:\.\d+)?)$/); if (!m) return 0; return m[4] ? +m[4] : (+m[1] || 0) + +m[2] / +m[3]; };
+  // Scale typed by hand: "1/8" = 1'", "3/16\" = 1'-0\"", "1\" = 20'", "1:50".
+  const parseScale = raw => {
+    const t = String(raw || '').trim().replace(/[”“″]/g, '"').replace(/[’′]/g, "'"); let m;
+    if ((m = t.match(/^1\s*:\s*(\d+(?:\.\d+)?)$/))) return { ftPerPt: (+m[1] / 12) / 72, metric: false };
+    if ((m = t.match(/^(.+?)\s*(?:"|in|inch)?\s*=\s*(.+)$/))) { const paper = parseFrac(m[1].replace(/"|in$/g, '')); const real = parseLen(m[2].replace(/-/g, ' ')); if (paper > 0 && real && real.ft > 0) return { ftPerPt: real.ft / paper / 72, metric: real.metric }; }
+    return null;
+  };
+  $('scaleSel').onchange = () => {
+    const v = $('scaleSel').value;
+    if (v === 'type') { const ans = window.prompt('Scale (examples: 1/8" = 1\'-0" · 3/16" = 1\' · 1" = 20\' · 1:50)', ''); const r = ans === null ? null : parseScale(ans); if (ans !== null && !r) alert('I could not read that scale.'); if (r) { ftPerPt = r.ftPerPt; metric = r.metric; saveScale(); } }
+    else if (v === '') { ftPerPt = 0; saveScale(); }
+    else if (/^p\d+$/.test(v)) { const f = flat[+v.slice(1)]; ftPerPt = f.ftPerPt; metric = f.metric; saveScale(); }
+    showScale(); renderAll();
+  };
   const pageAt = (x, y) => boxes.find(b => { const r = b.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
-  const frac = (box, x, y) => { const r = box.getBoundingClientRect(); return [(x - r.left) / r.width, (y - r.top) / r.height]; };
-  const ptsBetween = (box, a, b) => { const ratio = sizes[boxes.indexOf(box)]; return Math.hypot((b[0] - a[0]) * base.width, (b[1] - a[1]) * base.width * ratio); };
+  const toPts = (box, x, y) => { const r = box.getBoundingClientRect(); return [(x - r.left) / r.width * W0, (y - r.top) / r.height * H0]; };
+  const pxPer = box => box.getBoundingClientRect().width / W0;
+  const layerOf = box => { let svg = box.querySelector('svg.meas-line'); if (!svg) { svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'meas-line'); svg.setAttribute('viewBox', `0 0 ${W0} ${H0}`); svg.setAttribute('preserveAspectRatio', 'none'); box.appendChild(svg); } return svg; };
+  const textFor = L => ftPerPt ? fmtLen(L * ftPerPt) : `${(L / 72).toFixed(2)} in on paper · no scale`;
   let pending = null, mid = 0, selected = 0; const drawn = [];
-  function makeLine(box) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'meas-line'); svg.setAttribute('viewBox', '0 0 1 1'); svg.setAttribute('preserveAspectRatio', 'none');
-    const mk = (stroke, w) => { const l = document.createElementNS('http://www.w3.org/2000/svg', 'line'); l.setAttribute('stroke', stroke); l.setAttribute('stroke-width', w); l.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(l); return l; };
-    const hit = mk('transparent', '14'); hit.style.pointerEvents = 'stroke'; hit.style.cursor = 'pointer'; hit.setAttribute('class', 'meas-hit'); const ln = mk('#DC2626', '2'); ln._hit = hit; box.appendChild(svg); return ln;
+  function newGroup(box) { const gEl = document.createElementNS(NS, 'g'); layerOf(box).appendChild(gEl); const label = document.createElement('div'); label.className = 'meas-lbl'; box.appendChild(label); return { id: 0, box, gEl, label, A: null, B: null, off: 0, text: '' }; }
+  function renderDim(g, A, B, off, text) {
+    const pp = pxPer(g.box), dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, nx = -uy, ny = ux, sgn = off >= 0 ? 1 : -1;
+    const sz = 11 / pp, hw = 3.5 / pp, gap = 3 / pp, over = 5 / pp, P = (x, y) => `${x.toFixed(2)},${y.toFixed(2)}`;
+    const A2 = [A[0] + nx * off, A[1] + ny * off], B2 = [B[0] + nx * off, B[1] + ny * off]; const st = 'stroke="#DC2626" stroke-width="1.5" vector-effect="non-scaling-stroke" fill="none"';
+    let h = ''; if (Math.abs(off) * pp > 5) { [[A, A2], [B, B2]].forEach(([p, q]) => { h += `<line ${st} x1="${p[0] + nx * sgn * gap}" y1="${p[1] + ny * sgn * gap}" x2="${q[0] + nx * sgn * over}" y2="${q[1] + ny * sgn * over}"/>`; }); }
+    const arrow = (tip, dir) => `<polygon points="${P(tip[0], tip[1])} ${P(tip[0] + dir * ux * sz + nx * hw, tip[1] + dir * uy * sz + ny * hw)} ${P(tip[0] + dir * ux * sz - nx * hw, tip[1] + dir * uy * sz - ny * hw)}" fill="#DC2626" stroke="none"/>`;
+    h += `<line ${st} x1="${A2[0]}" y1="${A2[1]}" x2="${B2[0]}" y2="${B2[1]}"/>` + arrow(A2, 1) + arrow(B2, -1) + `<line class="meas-hit" data-m="${g.id || ''}" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke" style="pointer-events:stroke;cursor:pointer" x1="${A2[0]}" y1="${A2[1]}" x2="${B2[0]}" y2="${B2[1]}"/>`;
+    g.gEl.innerHTML = h; g.gEl.setAttribute('class', g.id && g.id === selected ? 'dsel' : '');
+    const mx = (A2[0] + B2[0]) / 2, my = (A2[1] + B2[1]) / 2; g.label.style.left = `${mx / W0 * 100}%`; g.label.style.top = `${my / H0 * 100}%`; g.text = text; g.label.dataset.m = g.id || '';
+    g.label.innerHTML = `${text}${g.id && g.id === selected ? ' <b data-del="' + g.id + '" title="Delete this measurement">✖</b>' : ''}`; g.label.classList.toggle('sel', !!g.id && g.id === selected);
   }
-  const dot = (box, f) => { const d = document.createElement('div'); d.className = 'meas-dot'; d.style.left = `${f[0] * 100}%`; d.style.top = `${f[1] * 100}%`; box.appendChild(d); return d; };
-  const lbl = (box, f, text) => { const d = document.createElement('div'); d.className = 'meas-lbl'; d.style.left = `${f[0] * 100}%`; d.style.top = `${f[1] * 100}%`; d.textContent = text; box.appendChild(d); return d; };
-  const setLine = (ln, a, b) => { [ln, ln._hit].forEach(l => { if (!l) return; l.setAttribute('x1', a[0]); l.setAttribute('y1', a[1]); l.setAttribute('x2', b[0]); l.setAttribute('y2', b[1]); }); };
-  function cancelPending() { if (pending) { pending.els.forEach(el => el.remove()); pending = null; } }
-  function clearMeasures() { cancelPending(); drawn.splice(0).forEach(g => g.els.forEach(el => el.remove())); selected = 0; }
-  function selectMeasure(id) {
-    selected = id; drawn.forEach(g => { g.label.classList.toggle('sel', g.id === id); g.label.innerHTML = `${g.text}${g.id === id ? ' <b data-del="' + g.id + '" title="Delete this measurement">✖</b>' : ''}`; });
-  }
-  function deleteMeasure(id) { const i = drawn.findIndex(g => g.id === id); if (i < 0) return; drawn[i].els.forEach(el => el.remove()); drawn.splice(i, 1); selected = 0; }
+  function renderAll() { drawn.forEach(g => renderDim(g, g.A, g.B, g.off, textFor(Math.hypot(g.B[0] - g.A[0], g.B[1] - g.A[1])))); }
+  window.__dimRender = renderAll;
+  const removeGroup = g => { g.gEl.remove(); g.label.remove(); };
+  function cancelPending() { if (pending) { removeGroup(pending.g); pending = null; } }
+  function clearMeasures() { cancelPending(); drawn.splice(0).forEach(removeGroup); selected = 0; }
+  function selectMeasure(id) { selected = id; renderAll(); }
+  function deleteMeasure(id) { const i = drawn.findIndex(g => g.id === id); if (i < 0) return; removeGroup(drawn[i]); drawn.splice(i, 1); selected = 0; }
   $('measClear').onclick = clearMeasures;
-  window.addEventListener('keydown', e => { if (e.key === 'Escape') { cancelPending(); selectMeasure(0); } else if ((e.key === 'Delete' || e.key === 'Backspace') && selected && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) { e.preventDefault(); deleteMeasure(selected); } });
+  const offsetOf = (A, B, P) => { const dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy) || 1; return ((P[0] - A[0]) * (-dy / L) + (P[1] - A[1]) * (dx / L)); };
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') { cancelPending(); selectMeasure(0); } else if ((e.key === 'Delete' || e.key === 'Backspace') && selected && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) { e.preventDefault(); deleteMeasure(selected); } });
   holder.addEventListener('click', e => {
     const del = e.target.closest?.('[data-del]'); if (del) { deleteMeasure(+del.dataset.del); return; }
-    const hitEl = e.target.closest?.('[data-m]') || (e.target.classList?.contains('meas-hit') ? e.target : null); const hitId = hitEl ? +hitEl.dataset.m : 0;
+    const hitEl = e.target.closest?.('[data-m]'); const hitId = hitEl ? +hitEl.dataset.m : 0;
     if (hitId && !pending) { selectMeasure(selected === hitId ? 0 : hitId); return; }
     if (selected) selectMeasure(0);
-    if (tool !== 'ruler' && tool !== 'calib') return; const box = pageAt(e.clientX, e.clientY); if (!box) return; const f = frac(box, e.clientX, e.clientY);
-    if (!pending || pending.box !== box) { cancelPending(); const ln = makeLine(box); setLine(ln, f, f); pending = { box, a: f, ln, els: [ln.ownerSVGElement, dot(box, f)], live: null }; return; }
-    const a = pending.a, b = f, pts = ptsBetween(box, a, b); const live = pending.live; live?.remove(); const els = [...pending.els.filter(el => el !== live), dot(box, b)]; pending = null;
-    if (pts < 2) { els.forEach(el => el.remove()); return; }
-    if (tool === 'calib') {
-      const ans = window.prompt('Real length between the two points\n(examples: 10 ft · 10\'6" · 120 in · 3.5 m · 50 cm)', '');
-      els.forEach(el => el.remove()); if (ans === null) return; const v = parseLen(ans); if (!v || !(v.ft > 0)) { alert('I could not read that length. Try "10 ft", "10\'6\\"", "3.5 m".'); return; }
-      ftPerPt = v.ft / pts; metric = v.metric; try { localStorage.setItem(SCALE_KEY, JSON.stringify({ ftPerPt, metric })); } catch (_) {} showScale(); setTool('ruler'); return;
+    if (tool !== 'ruler' && tool !== 'calib') return; const box = pageAt(e.clientX, e.clientY); if (!box) return; const P = toPts(box, e.clientX, e.clientY);
+    if (!pending || pending.box !== box) { cancelPending(); const g = newGroup(box); pending = { box, A: P, B: null, g }; renderDim(g, P, P, 0, ''); return; }
+    if (!pending.B) {
+      const dist = Math.hypot(P[0] - pending.A[0], P[1] - pending.A[1]); if (dist < 2) { cancelPending(); return; }
+      if (tool === 'calib') {
+        const A = pending.A, g = pending.g; pending = null; renderDim(g, A, P, 0, `${(dist / 72).toFixed(2)} in on paper`);
+        const ans = window.prompt('Real length between the two points\n(examples: 10 ft · 10\'6" · 120 in · 3.5 m · 50 cm)', ''); removeGroup(g); if (ans === null) return;
+        const v = parseLen(ans); if (!v || !(v.ft > 0)) { alert('I could not read that length. Try "10 ft", "10\'6\\"", "3.5 m".'); return; }
+        ftPerPt = v.ft / dist; metric = v.metric; saveScale(); showScale(); renderAll(); setTool('ruler'); return;
+      }
+      pending.B = P; renderDim(pending.g, pending.A, P, 0, textFor(dist)); return; // next click places the dimension line
     }
-    const text = ftPerPt ? fmtLen(pts * ftPerPt) : `${(pts / 72).toFixed(2)} in on paper · not calibrated`;
-    const label = lbl(box, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], text); const id = ++mid; const group = { id, text, label, els: [...els, label] };
-    [label, ...els.filter(el => el.classList?.contains('meas-dot'))].forEach(el => { el.dataset.m = id; }); const hl = els.find(el => el.tagName === 'svg')?.querySelector('.meas-hit'); if (hl) hl.dataset.m = id;
-    drawn.push(group);
+    let off = offsetOf(pending.A, pending.B, P); if (Math.abs(off) * pxPer(pending.box) < 6) off = 0;
+    const g = pending.g; g.A = pending.A; g.B = pending.B; g.off = off; g.id = ++mid; pending = null; drawn.push(g); renderDim(g, g.A, g.B, g.off, textFor(Math.hypot(g.B[0] - g.A[0], g.B[1] - g.A[1])));
   });
   holder.addEventListener('pointermove', e => {
-    if (!pending || (tool !== 'ruler' && tool !== 'calib')) return; const f = frac(pending.box, e.clientX, e.clientY); setLine(pending.ln, pending.a, f);
-    if (!pending.live) pending.live = lbl(pending.box, f, ''); pending.live.style.left = `${f[0] * 100}%`; pending.live.style.top = `${f[1] * 100}%`;
-    const pts = ptsBetween(pending.box, pending.a, f); pending.live.textContent = ftPerPt && tool === 'ruler' ? fmtLen(pts * ftPerPt) : `${(pts / 72).toFixed(2)} in on paper`;
-    if (!pending.els.includes(pending.live)) pending.els.push(pending.live);
+    if (!pending || (tool !== 'ruler' && tool !== 'calib')) return; const P = toPts(pending.box, e.clientX, e.clientY);
+    if (!pending.B) { const d = Math.hypot(P[0] - pending.A[0], P[1] - pending.A[1]); renderDim(pending.g, pending.A, P, 0, tool === 'calib' ? `${(d / 72).toFixed(2)} in on paper` : textFor(d)); }
+    else { const off = offsetOf(pending.A, pending.B, P); renderDim(pending.g, pending.A, pending.B, Math.abs(off) * pxPer(pending.box) < 6 ? 0 : off, textFor(Math.hypot(pending.B[0] - pending.A[0], pending.B[1] - pending.A[1]))); }
   });
-
 
   // Loupe: while placing a point with the ruler or calibrate, a small magnified circle shows the spot under the pointer.
   const LP = 150, SRC = 50; const loupe = document.createElement('canvas'); loupe.id = 'loupe'; loupe.width = LP * 2; loupe.height = LP * 2; document.body.appendChild(loupe);
