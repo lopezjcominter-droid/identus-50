@@ -2878,37 +2878,62 @@ Object.assign(APP_TRANSLATIONS.en, {
       };
       return map[system] || 'Count every electrical symbol on the plan (receptacles, switches, junction boxes, smoke detectors, data outlets, light fixtures).';
     }
+    // One press reads the plan ONCE for every active tab that uses it (Rough-In, Trim-Out, Fire Alarm...).
+    // Tabs that have a different drawing get their own reading of that drawing. The result of each tab is
+    // kept (and written as a draft when its list is empty) so changing tabs never needs another call.
+    function quantityPlanLinesFrom(markers, system) {
+      const by = new Map(); markers.filter(m => m.on !== false).forEach(m => by.set(m.cat, (by.get(m.cat) || 0) + 1));
+      const order = quantityAiCatalog(system); const rank = k => { const x = order.indexOf(k); return x < 0 ? 999 : x; };
+      return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff }));
+    }
     async function quantityAiCountCheck() {
-      const type = quantityChecklistTemplateType, system = quantityChecklistTemplateSystem; const host = document.getElementById('quantityAiReview'); if (!type || !host) return;
+      const type = quantityChecklistTemplateType, current = quantityChecklistTemplateSystem; const host = document.getElementById('quantityAiReview'); if (!type || !host) return;
       const say = (html, color) => { host.innerHTML = `<div style="font-size:12px;color:${color || '#1D4ED8'};">${html}</div>`; };
       const prog = (pct, label) => { pct = Math.max(0, Math.min(100, Math.round(pct))); host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="display:flex;justify-content:space-between;font-size:12px;color:#1E3A8A;margin-bottom:6px;"><span>${label}</span><strong>${pct}%</strong></div><div style="height:10px;background:#DBEAFE;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:#2563EB;transition:width .3s;"></div></div></div>`; };
-      if (system === 'Wiring') { say('Wiring lines are circuits from the panel schedule; the AI count does not apply to them.', '#92400E'); return; }
+      if (current === 'Wiring') { say('Wiring lines are circuits from the panel schedule; the AI count does not apply to them.', '#92400E'); return; }
       try {
-        const store = quantityStore(); const template = store.templates?.[type]; const drawing = quantityModelSystemDrawing(template, system) || quantityModelSystemDrawing(template, 'Rough-In');
-        if (!drawing) throw new Error('This model has no drawing yet.');
-        prog(3, 'Preparing the drawing…');
-        const url = quantityResolveDrawingUrl(drawing.dataUrl, drawing.storagePath) || await quantityStoragePreviewUrl(drawing.storagePath);
-        // Symbols change from project to project: without the legend sheet the AI would guess.
+        const store = quantityStore(); const template = store.templates?.[type];
+        // Active tabs = tabs with a drawing; tabs sharing the same drawing are read together.
+        const plans = new Map(); const keyOf = d => String(d.storagePath || d.storage_path || (d.dataUrl || '').slice(0, 300) || d.name || '');
+        const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && quantityModelSystemDrawing(template, sys));
+        if (!systems.includes(current)) { if (!quantityModelSystemDrawing(template, 'Rough-In')) throw new Error('This model has no drawing yet.'); systems.push(current); }
+        systems.forEach(sys => { const d = quantityModelSystemDrawing(template, sys) || quantityModelSystemDrawing(template, 'Rough-In'); const k = keyOf(d); if (!plans.has(k)) plans.set(k, { drawing: d, tabs: [] }); plans.get(k).tabs.push(sys); });
         const legendDocs = await quantityAiLegendDocs();
         if (!legendDocs.length) throw new Error('Upload the project legend sheet first (button above). Symbols change between projects, so without it the AI would be guessing.');
-        const blob = await (await fetch(url)).blob(); const file = new File([blob], drawing.name || `${type}.pdf`, { type: 'application/pdf' });
-        quantityAiTags = await quantityAiTagFreq(blob).catch(() => null); const tagHost = document.getElementById('quantityAiTags'); if (tagHost) tagHost.innerHTML = quantityAiTagHtml();
-        prog(12, 'Adding the drawing to the AI Knowledge Base and reading it…');
-        const documentId = await quantityAiEnsureDocument(file);
-        prog(35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
         const session = (await sbClient.auth.getSession()).data.session; const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY };
-        const hints = quantityAiHints(store);
-        prog(45, 'Counting symbols — two independent readings…'); let doneCalls = 0; const totalCalls = regions.length * 2;
-        const catalog = quantityAiCatalog(system).filter(c => !/LOADCENTER/.test(c));
-        const request = `${quantityAiTabContext(system)}${catalog.length ? ` In the field "symbol" write the standard line name EXACTLY as one of: ${catalog.map(c => `"${c}"`).join('; ')}. Use another name only if none fits (then name it from the legend in the same style).` : ''}${hints ? ' ' + hints : ''}`;
-        const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { doneCalls++; prog(45 + 50 * doneCalls / totalCalls, `Counting symbols — two independent readings (${doneCalls}/${totalCalls})…`); });
-        const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
-        const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { const c = quantityAiLine(system, i, catalog); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
-        if (totals.every(p => p.failed === regions.length)) throw new Error('The AI could not read the drawing. Try again.');
-        quantityAiReview = { type, system, rows: {}, at: new Date().toISOString(), verified: false }; quantityAiLastTotals = totals;
-        const markers = []; passes[0].forEach((r, i) => { if (r.status !== 'fulfilled') return; const part = regions[i], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { const cat = quantityAiLine(system, it, catalog); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, symbol: cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
-        quantityPlanSetMarkers(markers); quantityAiCache[`${type}|${system}`] = { markers: quantityPlan.markers, totals, at: quantityAiReview.at, verified: false }; quantityPlan.hidden = {}; quantityPlanFill(system); quantityPlanRenderMarks(); quantityPlanVerifyButton();
-        prog(100, 'Done'); quantityAiRenderReview(totals, store);
+        const hints = quantityAiHints(store); const groups = [...plans.values()]; const at = new Date().toISOString(); let currentDone = null;
+        for (let gi = 0; gi < groups.length; gi++) {
+          const { drawing, tabs } = groups[gi]; const base = gi / groups.length * 100, span = 100 / groups.length; const P = (f, label) => prog(base + span * f, `${groups.length > 1 ? `Plan ${gi + 1} of ${groups.length} · ` : ''}${label}`);
+          P(0.03, 'Preparing the drawing…');
+          const url = quantityResolveDrawingUrl(drawing.dataUrl, drawing.storagePath) || await quantityStoragePreviewUrl(drawing.storagePath || drawing.storage_path);
+          const blob = await (await fetch(url)).blob(); const file = new File([blob], drawing.name || `${type}.pdf`, { type: 'application/pdf' });
+          if (tabs.includes(current)) { quantityAiTags = await quantityAiTagFreq(blob).catch(() => null); const tagHost = document.getElementById('quantityAiTags'); if (tagHost) tagHost.innerHTML = quantityAiTagHtml(); }
+          P(0.12, 'Adding the drawing to the AI Knowledge Base and reading it…'); const documentId = await quantityAiEnsureDocument(file);
+          P(0.35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const regions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4];
+          const catalogs = {}; tabs.forEach(t => { catalogs[t] = quantityAiCatalog(t).filter(c => !/LOADCENTER/.test(c)); });
+          const request = `This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
+          let done = 0; const total = regions.length * 2; P(0.45, 'Counting symbols — two independent readings…');
+          const call = part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Error ${r.status}`); return b; }).finally(() => { done++; P(0.45 + 0.5 * done / total, `Counting symbols — two independent readings (${done}/${total})…`); });
+          const passes = await Promise.all([0, 1].map(() => Promise.allSettled(regions.map(call))));
+          if (passes.every(res => res.every(r => r.status !== 'fulfilled'))) throw new Error('The AI could not read the drawing. Try again.');
+          tabs.forEach(tab => {
+            const tabOf = i => tabs.find(t => quantityAiNorm(t) === quantityAiNorm(i.tab)) || (tabs.length === 1 ? tabs[0] : '');
+            const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { if (tabOf(i) !== tab) return; const c = quantityAiLine(tab, i, catalogs[tab]); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
+            const markers = []; passes[0].forEach((r, ri) => { if (r.status !== 'fulfilled') return; const part = regions[ri], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { if (tabOf(it) !== tab) return; const cat = quantityAiLine(tab, it, catalogs[tab]); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, symbol: cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
+            const marks = markers.map((m, mi) => ({ id: mi + 1, on: true, manual: false, ...m }));
+            quantityAiCache[`${type}|${tab}`] = { markers: marks, totals, at, verified: false };
+            if (tab === current) currentDone = { totals, markers };
+            else { // other tabs: draft their list now if it is empty, so changing tab shows it without another call
+              const own = tab === 'Rough-In' ? template.checklist : template.systemDrawings?.[tab]?.checklist; const hasSaved = (Array.isArray(own) ? own : []).some(l => Number(l?.takeoff) > 0);
+              const d = quantityChecklistDrafts[`${type}|${tab}`]; const hasDraft = Array.isArray(d) && d.some(l => Number(l.takeoff) > 0); const lines = quantityPlanLinesFrom(marks, tab);
+              if (!hasSaved && !hasDraft && lines.length) quantityChecklistDrafts[`${type}|${tab}`] = lines;
+            }
+          });
+        }
+        if (!currentDone) throw new Error(`Nothing was read for the ${current} tab.`);
+        quantityAiReview = { type, system: current, rows: {}, at, verified: false }; quantityAiLastTotals = currentDone.totals;
+        quantityPlanSetMarkers(currentDone.markers); quantityAiCache[`${type}|${current}`].markers = quantityPlan.markers; quantityPlan.hidden = {}; quantityPlanFill(current); quantityPlanRenderMarks(); quantityPlanVerifyButton();
+        prog(100, 'Done'); quantityAiRenderReview(currentDone.totals, store);
       } catch (error) { console.error(error); say(`❌ ${officialFinalEscape(error.message || String(error))}`, '#B91C1C'); }
     }
     // Review groups: one per line name (found by the AI or already written in the checklist).
@@ -2943,9 +2968,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     // Rough-In gets box lines; the other tabs get one line per symbol found.
     async function quantityPlanFill(system) {
       const rows = quantityAiChecklistRows(); if (rows.some(l => Number(l.input?.value) > 0)) return;
-      const by = new Map(); (quantityPlan?.markers || []).filter(m => m.on).forEach(m => by.set(m.cat, (by.get(m.cat) || 0) + 1));
-      const order = quantityAiCatalog(system); const rank = k => { const i = order.indexOf(k); return i < 0 ? 999 : i; };
-      const lines = [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff }));
+      const lines = quantityPlanLinesFrom(quantityPlan?.markers || [], system);
       if (!lines.length) return;
       // Typed in one letter at a time, fast, so it is clear what the AI is writing.
       quantityRenderChecklistTemplateRows(lines.map(l => ({ description: '', takeoff: 0 })));
