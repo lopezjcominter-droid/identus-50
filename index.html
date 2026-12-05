@@ -2715,7 +2715,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityOpenChecklistTemplate(type, system) {
       quantityAiHydrate();
       if (!quantityIsAdmin()) return;
-      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); } catch (_) {}
+      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) { const cur = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); if (cur.some(l => l.takeoff > 0)) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = cur; } } catch (_) {}
       quantityChecklistTemplateType = String(type || '').trim().toUpperCase();
       quantityChecklistTemplateSystem = QUANTITY_SYSTEMS.includes(system) ? system : 'Rough-In';
       quantityChecklistTemplateMode = 'template';
@@ -2736,10 +2736,11 @@ Object.assign(APP_TRANSLATIONS.en, {
       const draftRows = quantityChecklistDrafts[`${quantityChecklistTemplateType}|${tplSystem}`];
       let rows = draftRows || quantityModelSystemChecklist(template, tplSystem);
       if (!draftRows && !rows.some(l => Number(l?.takeoff) > 0)) rows = []; // nothing written yet: start empty, the AI count fills it
+      if (!rows.some(l => Number(l?.takeoff) > 0)) { const c = quantityAiCache[`${quantityChecklistTemplateType}|${tplSystem}`]; const ls = c && Array.isArray(c.markers) && c.markers.length ? quantityPlanLinesFrom(c.markers, tplSystem) : []; if (ls.length) rows = ls; } // a counted tab always shows its counted lines
       quantityRenderChecklistTemplateRows(rows);
       const systemPicker = document.createElement('div');
       systemPicker.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
-      systemPicker.innerHTML = quantitySetupSystems().map(sys => `<button type="button" class="btn" data-qsys="${officialFinalEscape(sys)}" style="font-size:11px;padding:4px 9px;border:1px solid;" onclick='quantityOpenChecklistTemplate(${JSON.stringify(quantityChecklistTemplateType)},${JSON.stringify(sys)})'>${officialFinalEscape(sys)} <span class="qmark"></span></button>`).join('');
+      systemPicker.innerHTML = quantitySetupSystems().map(sys => `<button type="button" class="btn" data-qsys="${officialFinalEscape(sys)}" style="font-size:11px;padding:4px 9px;border:1px solid;" onclick='quantityOpenChecklistTemplate(${JSON.stringify(quantityChecklistTemplateType)},${JSON.stringify(sys)})'>${officialFinalEscape(sys)} <span class="qmark"></span></button>`).join('') + `<button type="button" class="btn btn-secondary" style="font-size:11px;padding:4px 9px;margin-left:auto;" onclick='wiring3dOpen(${JSON.stringify(quantityChecklistTemplateType)})'>3D Wiring estimate</button>`;
       const hasDrawing = !!quantityModelSystemDrawing(template, tplSystem);
       if (!hasDrawing) {
         const systems = [tplSystem];
@@ -2759,7 +2760,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!ownSaved) {
         const note = document.createElement('div');
         note.style.cssText = 'padding:8px 10px;margin-bottom:10px;border:1px solid #FCD34D;border-radius:8px;background:#FFFBEB;color:#92400E;font-size:12px;';
-        note.innerHTML = `<strong>Not saved yet.</strong> These lines are a copy of the Rough-In checklist to get you started. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
+        note.innerHTML = `<strong>Not saved yet.</strong> Counted lines stay here as a draft. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
         content.prepend(note);
       }
       content.prepend(systemPicker); quantityRefreshTabStatus();
@@ -2771,6 +2772,162 @@ Object.assign(APP_TRANSLATIONS.en, {
       const aiHost = document.createElement('div'); aiHost.id = 'quantityAiReview'; aiHost.style.cssText = 'margin-bottom:10px;'; excelBar.after(aiHost); const tagHost = document.createElement('div'); tagHost.id = 'quantityAiTags'; excelBar.after(tagHost); const legendHost = document.createElement('div'); legendHost.id = 'quantityAiLegend'; legendHost.style.cssText = 'margin-bottom:8px;'; excelBar.after(legendHost); quantityAiLegendRefresh(); quantityAiReview = null; quantityAiTags = null; quantityAiLastTotals = null; quantityPlan = null;
       modal.style.display = 'flex';
       quantityPlanMount(quantityModelSystemDrawing(template, tplSystem)); quantityAiRestore(quantityChecklistTemplateType, tplSystem); quantityAiPersist();
+    }
+    // ---- Wiring 3D estimate ------------------------------------------------
+    // Per-model 3D wiring estimate: walls from the architectural plan, boxes from
+    // the Rough-In count, each circuit its own NM-B run (in-wall horizontal/vertical,
+    // ceiling free angle, island floor-fed), switch legs, 3-way travelers.
+    const WIRING3D_MODELS = {
+      A1: {
+        SRC: "0,81,94,GFCI,2,w;1,151,80,GFCI,4,w;2,224,70,DUPLEX,14,w;3,81,189,GFCI,2,w;4,81,240,RANGE,1,d;5,81,277,MICRO,9,d;6,81,338,GFCI,2,w;7,284,215,GFCI,4,i;8,274,280,SINGLE,4,i;9,274,295,SINGLE,4,i;10,175,187,LF5,18,c;11,174,268,LF5,18,c;12,336,63,SW2G,18,w;13,486,63,GFCI,18,w;14,441,184,DUPLEX,4,w;15,514,241,WASHER,10,d;16,545,241,DRYER,5,d;17,394,140,LF5,18,c;18,303,253,LF1,18,c;19,303,307,LF1,18,c;20,651,150,U1,20,c;21,698,248,SWCP1,20,w;22,737,241,DUPLEX,20,w;23,751,249,DUPLEX,20,w;24,68,460,SMOKE,0,d;25,71,494,DUPLEX,16,w;26,276,400,GFCI,4,i;27,179,349,LF5,18,c;28,237,639,FAN,16,c;29,303,365,LF1,18,c;30,420,493,CO,16,c;31,465,548,CO,16,c;32,603,671,FAN,20,c;33,475,419,SWCP1,16,w;34,568,419,SWCP1,16,w;35,490,425,DUPLEX,16,w;36,571,546,GFCI,20,w;37,404,635,DUPLEX,16,w;38,443,646,DUPLEX,20,w;39,403,652,DUPLEX,16,w;40,445,663,DUPLEX,20,w;41,411,544,SW3G,16,w;42,542,538,SW2G,20,w;43,425,562,PANEL,0,p;44,747,356,GFCI,12,w;45,762,549,DUPLEX,20,w;46,698,514,SW2G,20,w;47,71,742,DUPLEX,16,w;48,135,748,SWCP1,16,w;49,102,794,WP,16,w;50,230,856,U1,16,c;51,327,742,DUPLEX,16,w;52,471,796,DUPLEX,20,w;53,762,785,DUPLEX,20,w;54,739,799,SMOKE,0,d;100,540,100,WHJB,0,a;101,476,89,AHDISC,0,a",
+        DCB: { 4: '1/3', 16: '5/7', 5: '9', 15: '10', 100: '11/13', 101: '15/17', 24: 'FA', 54: 'FA' },
+        SW: { 12: '3-way + single', 41: '3-way + 2 single', 33: 'single', 34: 'single', 21: 'single', 42: '2 single', 46: '2 single', 48: 'single' },
+        SWN: { 12: [1, 1], 41: [1, 2], 33: [0, 1], 34: [0, 1], 21: [0, 1], 42: [0, 2], 46: [0, 2], 48: [0, 1] },
+        LEG: { 12: [17, 10, 11, 27, 18, 19, 29], 41: [28], 21: [20], 48: [50], 42: [32] },
+        THREEWAY: [12, 41, 18],
+        WL: [['L','v',62,55,757],['T1','h',55,62,355],['T2','h',55,440,765],['R','v',765,55,810],['B1','h',757,62,430],['B2','h',810,430,765],['W','v',430,525,810],['P','h',530,430,765],['M','v',443,55,250],['H','h',250,443,765],['SL','v',500,262,405],['SB','h',412,465,600],['BT','h',262,600,765]],
+        OPEN: { B1: [[145,310]], P: [[450,535]], H: [[600,665]] },
+        ISL: { x1: 232, x2: 395, y1: 225, y2: 385 },
+        CAB: { 2:'12/2',4:'12/2',12:'12/2',14:'14/2',16:'14/2',18:'14/2',20:'14/2','1/3':'6/3','5/7':'10/3','9':'12/2','10':'12/2','11/13':'10/2','15/17':'12/2','19/21':'12/2' },
+        NAME: { 2:'Kitchen counter',4:'Kitchen / island',12:'Bath GFCI',14:'Refrigerator',16:'Living, bedroom, lights',18:'Kitchen lights',20:'Bath, bedroom, WIC','1/3':'Range','5/7':'Dryer','9':'Microwave','10':'Washer','11/13':'Water heater','15/17':'Indoor HVAC','19/21':'Outdoor HVAC (not on unit plan)',FA:'Fire alarm (low voltage)' },
+        HX: { 2:'#e24b4a',4:'#ef9f27',12:'#1d9e75',14:'#7f77dd',16:'#378add',18:'#d4537e',20:'#639922',0:'#888780','1/3':'#993C1D','5/7':'#534AB7','9':'#0F6E56','10':'#185FA5','11/13':'#BA7517','15/17':'#993556','19/21':'#5F5E5A',FA:'#A32D2D' },
+        HT: [0,1,3,6,13,44],
+        CK: [2,4,12,14,16,18,20], DD: ['1/3','5/7','9','10','11/13','15/17','19/21'],
+        ROOMS: [['KITCHEN',250,130],['LIVING',220,570],['BEDROOM',600,690],['BATH',690,400],['WIC',690,150],['MECH',500,100],['W/D',500,195],['SHOWER',550,335],['BALCONY',230,830]],
+        FLOOR: [703, 755], BAL: [145, 757, 250, 110]
+      }
+    };
+    function wiring3dEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+    function wiring3dClose() { const m = document.getElementById('quantityWiring3dModal'); if (m) { if (m._ro) m._ro.disconnect(); m.remove(); } }
+    function wiring3dOpen(type) {
+      type = String(type || quantityChecklistTemplateType || '').toUpperCase();
+      wiring3dClose();
+      const M = WIRING3D_MODELS[type];
+      const modal = document.createElement('div');
+      modal.id = 'quantityWiring3dModal'; modal.className = 'quantity-modal-overlay'; modal.style.cssText = 'display:flex;z-index:10090 !important;';
+      modal.innerHTML = `<div class="quantity-modal-card" style="max-width:1100px;width:96vw;max-height:94vh;overflow:auto;"><div class="quantity-modal-header"><div><h3>${wiring3dEsc(type)} · Wiring 3D estimate</h3><p>Walls from the architectural plan, boxes from the Rough-In count. Estimate only: review before using.</p></div><button class="btn btn-secondary" onclick="wiring3dClose()" aria-label="Close">✕</button></div><div id="w3dBody" style="padding:12px 14px;"></div></div>`;
+      document.body.appendChild(modal);
+      const body = modal.querySelector('#w3dBody');
+      if (!M) { body.innerHTML = `<div style="padding:18px;color:#475569;font-size:13px;">No wiring model for <strong>${wiring3dEsc(type)}</strong> yet. Models are built from the unit's architectural and electrical sheets (A1 is ready).</div>`; return; }
+      const load = () => wiring3dBuild(body, M, type);
+      if (window.THREE) return load();
+      const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'; s.onload = load; s.onerror = () => { body.innerHTML = '<div style="padding:18px;color:#B91C1C;font-size:13px;">Could not load the 3D library. Check the connection and try again.</div>'; }; document.head.appendChild(s);
+    }
+    function wiring3dBuild(body, M, type) {
+      const F = v => v / 27.5, PL = 9.4, PZ = 5.0, PF = 3.9, WH = 9.5;
+      const segs = w => { let s = [[w[3], w[4]]]; (M.OPEN[w[0]] || []).forEach(o => { const n = []; s.forEach(g => { if (o[1] <= g[0] || o[0] >= g[1]) n.push(g); else { if (o[0] > g[0]) n.push([g[0], o[0]]); if (o[1] < g[1]) n.push([o[1], g[1]]); } }); s = n; }); return s; };
+      const LIT = new Set(Object.values(M.LEG).flat());
+      const B = M.SRC.split(';').map(s => {
+        const a = s.split(','); const o = { id: +a[0], x: F(+a[1] - 62), y: F(+a[2] - 55), t: a[3], c: +a[4], k: a[5] };
+        if (M.DCB[o.id]) o.dc = M.DCB[o.id];
+        o.z = o.k === 'c' ? PL : o.k === 'p' ? PZ : o.k === 'a' ? 6 : /^SW/.test(o.t) ? 4 : o.t === 'SMOKE' ? 7.5 : M.HT.includes(o.id) ? 3.67 : 1.5;
+        if (o.k === 'w' || o.k === 'p' || o.k === 'd') {
+          let b = null, bd = 1e9;
+          for (const w of M.WL) { const q = w[1] === 'v' ? +a[2] : +a[1]; if (q < w[3] - 20 || q > w[4] + 20) continue; const d = Math.abs(w[1] === 'v' ? +a[1] - w[2] : +a[2] - w[2]); if (d < bd) { bd = d; b = w; } }
+          if (bd <= 30) { const q = b[1] === 'v' ? +a[2] : +a[1]; let bi = 0, bb = 1e9; segs(b).forEach((g, i) => { const dd = q < g[0] ? g[0] - q : q > g[1] ? q - g[1] : 0; if (dd < bb) { bb = dd; bi = i; } }); o.w = b[0] + '#' + bi; if (b[1] === 'v') o.x = F(b[2] - 62); else o.y = F(b[2] - 55); }
+          else if (o.k !== 'd') o.off = 1;
+        }
+        return o;
+      });
+      const PAN = B.find(b => b.k === 'p'), BY = id => B.find(b => b.id === id), ALL = [...M.CK, ...M.DD];
+      const cost = (a, b) => {
+        const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y), ia = a.k === 'i', ib = b.k === 'i';
+        if (ia && ib) return ['f', dx + dy + a.z + b.z - .1];
+        if (ia || ib) { const o = ia ? b : a, i = ia ? a : b; if (o.k === 'p') return ['f', dx + dy + (PF - .06) + i.z - .06]; return ['x', 1e9]; }
+        if (a.w && a.w === b.w) return ['w', dx + dy + Math.abs(a.z - b.z)];
+        const za = a.k === 'p' ? 6.4 : a.z, zb = b.k === 'p' ? 6.4 : b.z; return ['c', Math.hypot(dx, dy) + (PL - za) + (PL - zb)];
+      };
+      const mst = (N, tag) => { const E = [], inT = new Set([0]); while (inT.size < N.length) { let best = null; for (const i of inT) for (let j = 0; j < N.length; j++) { if (inT.has(j)) continue; const [t, d] = cost(N[i], N[j]); if (!best || d < best.d) best = { i, j, t, d }; } if (!best || best.d > 1e8) break; E.push({ a: N[best.i], b: N[best.j], t: best.t, d: best.d, g: tag }); inT.add(best.j); } return E; };
+      const route = c => {
+        if (typeof c === 'string') { const N = [PAN, ...B.filter(b => b.dc === c)]; return { N, E: mst(N, 'f') }; }
+        const N = [PAN, ...B.filter(b => b.c === c && b.k !== 'd' && b.k !== 'p' && b.k !== 'a' && !LIT.has(b.id))]; const E = mst(N, 'f');
+        N.filter(b => M.LEG[b.id]).forEach(s => { const L = M.LEG[s.id].map(BY).filter(b => b && b.c === c); if (L.length) mst([s, ...L], 'l').forEach(e => E.push(e)); });
+        if (M.THREEWAY && M.THREEWAY[2] === c) { const a = BY(M.THREEWAY[0]), b = BY(M.THREEWAY[1]); let e = E.find(e => e.g === 'f' && ((e.a === a && e.b === b) || (e.a === b && e.b === a))); if (!e) { const [t, d] = cost(a, b); e = { a, b, t, d, g: 'f' }; E.push(e); } e.g = '3'; }
+        return { N: [...N, ...B.filter(b => b.c === c && LIT.has(b.id))], E };
+      };
+      const R = {}, ST = {}; let GT = 0;
+      const TC = c => String(M.CAB[c]).startsWith('12') ? '12/3' : '14/3';
+      ALL.forEach(c => { R[c] = route(c); const s = { w: 0, c: 0, f: 0, th: 0, l: 0 }; R[c].E.forEach(e => { if (e.g === '3') s.th += e.d; else if (e.g === 'l') s.l += e.d; else s[e.t] += e.d; }); const nb = R[c].N.length - 1; s.n = nb; s.t = (s.w + s.c + s.f + s.th + s.l + nb * 1.33) * 1.1; ST[c] = s; GT += s.t; });
+      let sel = '0'; const L = { w: 1, r: 1, k: 1, d: 1, t: 1, c: 1, l: 1 };
+      body.innerHTML = `<div id="w3dTop" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;font-size:12px;"></div><div id="w3dChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"></div><div id="w3dCv" style="position:relative;width:100%;height:460px;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;background:#F8FAFC;touch-action:none;"><div id="w3dTip" style="position:absolute;left:10px;top:10px;font-size:12px;background:#fff;border:1px solid #E2E8F0;border-radius:6px;padding:4px 8px;display:none;pointer-events:none;"></div><div style="position:absolute;right:10px;bottom:8px;font-size:11px;color:#94A3B8;pointer-events:none;">Wheel zoom to cursor · drag · arrows · double-click recenters</div></div><div id="w3dNote" style="font-size:12px;color:#64748B;margin:8px 0;"></div><div id="w3dTbl"></div>`;
+      const cv = body.querySelector('#w3dCv'), tip = body.querySelector('#w3dTip');
+      const rd = new THREE.WebGLRenderer({ antialias: true, alpha: true }); rd.setPixelRatio(Math.min(2, devicePixelRatio)); cv.insertBefore(rd.domElement, cv.firstChild);
+      const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(40, 1, .1, 500);
+      const P = (x, y, z) => new THREE.Vector3(x, z, y), H = c => new THREE.Color(c);
+      const S = { az: 28, el: 52, d: 58, t: P(13.5, 13.5, 2) }; let mode = 'rot';
+      const upd = () => { const a = S.az * Math.PI / 180, e = S.el * Math.PI / 180; cam.position.set(S.t.x + S.d * Math.sin(a) * Math.cos(e), S.t.y + S.d * Math.sin(e), S.t.z + S.d * Math.cos(a) * Math.cos(e)); cam.lookAt(S.t); };
+      const draw2 = () => rd.render(sc, cam);
+      const rs = () => { const w = cv.clientWidth, hh = cv.clientHeight; if (!w) return; rd.setSize(w, hh); cam.aspect = w / hh; cam.updateProjectionMatrix(); draw2(); };
+      const ro = new ResizeObserver(rs); ro.observe(cv); document.getElementById('quantityWiring3dModal')._ro = ro;
+      const G = {}; ['w', 'r', 'k', 'd', 't', 'c', 'f', 'l'].forEach(k => { G[k] = new THREE.Group(); sc.add(G[k]); });
+      const lab = (txt, x, y, z, sz, col) => { const c = document.createElement('canvas'); c.width = 320; c.height = 64; const g = c.getContext('2d'); g.font = '400 26px sans-serif'; g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 160, 32); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false })); sp.scale.set(sz * 5, sz, 1); sp.position.copy(P(x, y, z)); return sp; };
+      const rounded = (pts, r) => { const out = [pts[0]]; for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], a = pts[i - 1], b = pts[i + 1]; const da = a.distanceTo(p), db = b.distanceTo(p); if (da < 1e-6 || db < 1e-6) { out.push(p); continue; } const rr = Math.min(r, da / 2, db / 2), t1 = p.clone().add(a.clone().sub(p).normalize().multiplyScalar(rr)), t2 = p.clone().add(b.clone().sub(p).normalize().multiplyScalar(rr)); new THREE.QuadraticBezierCurve3(t1, p, t2).getPoints(10).forEach(v => out.push(v)); } out.push(pts[pts.length - 1]); return out; };
+      const arc = (a, b, top, bow) => { const A = P(a.x, a.y, top), Bq = P(b.x, b.y, top), m = A.clone().add(Bq).multiplyScalar(.5), d = Bq.clone().sub(A), n = new THREE.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(d.length() * bow); return [P(a.x, a.y, a.z), A, ...new THREE.QuadraticBezierCurve3(A, m.add(n), Bq).getPoints(26), Bq, P(b.x, b.y, b.z)]; };
+      const TX = '#475569', WC = 0x64748b;
+      const fl = new THREE.Mesh(new THREE.BoxGeometry(F(M.FLOOR[0]) + .4, .15, F(M.FLOOR[1]) + .4), new THREE.MeshBasicMaterial({ color: 0xf1efe8 })); fl.position.set(F(M.FLOOR[0]) / 2, -.08, F(M.FLOOR[1]) / 2); G.r.add(fl);
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(F(M.BAL[2]), .1, F(M.BAL[3])), new THREE.MeshBasicMaterial({ color: 0xe3e1d8 })); bal.position.set(F(M.BAL[0] - 62) + F(M.BAL[2]) / 2, -.1, F(M.BAL[1] - 55) + F(M.BAL[3]) / 2); G.r.add(bal);
+      M.ROOMS.forEach(r => G.r.add(lab(r[0], F(r[1] - 62), F(r[2] - 55), .2, 1.1, TX)));
+      const wallBox = (x1, y1, x2, y2) => { const Ln = Math.hypot(x2 - x1, y2 - y1); const m = new THREE.Mesh(new THREE.BoxGeometry(Ln, WH, .5), new THREE.MeshBasicMaterial({ color: WC, transparent: true, opacity: .2, depthWrite: false })); m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: WC }))); m.position.set((x1 + x2) / 2, WH / 2, (y1 + y2) / 2); m.rotation.y = -Math.atan2(y2 - y1, x2 - x1); G.w.add(m); };
+      for (const w of M.WL) { const v = w[1] === 'v'; segs(w).forEach(s => { const a = F(s[0] - (v ? 55 : 62)), b = F(s[1] - (v ? 55 : 62)), p = F(w[2] - (v ? 62 : 55)); v ? wallBox(p, a, p, b) : wallBox(a, p, b, p); });
+        (M.OPEN[w[0]] || []).forEach(o => { const a = F(o[0] - (v ? 55 : 62)), b = F(o[1] - (v ? 55 : 62)), p = F(w[2] - (v ? 62 : 55)); const m = new THREE.Mesh(new THREE.PlaneGeometry(b - a, 6.7), new THREE.MeshBasicMaterial({ color: 0xe24b4a, transparent: true, opacity: .14, side: 2, depthWrite: false })); m.position.set(v ? p : (a + b) / 2, 3.35, v ? (a + b) / 2 : p); if (v) m.rotation.y = Math.PI / 2; G.w.add(m); }); }
+      const blk = (x1, y1, x2, y2, h, col, op) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x2 - x1, h, y2 - y1), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op })); m.position.set((x1 + x2) / 2, h / 2, (y1 + y2) / 2); m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0xba7517 }))); G.k.add(m); };
+      blk(.3, 0, 2.3, F(470 - 55), 3, 0xfac775, .35); blk(0, .3, F(365 - 62), 2.3, 3, 0xfac775, .35);
+      blk(F(M.ISL.x1 - 62), F(M.ISL.y1 - 55), F(M.ISL.x2 - 62), F(M.ISL.y2 - 55), 3, 0xef9f27, .4);
+      const joist = []; for (let x = 1; x < 26; x += 1.33) joist.push(P(x, 0, PL + .2), P(x, 29, PL + .2));
+      G.c.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(joist), new THREE.LineBasicMaterial({ color: 0x888780, transparent: true, opacity: .18 })));
+      const ms = [], key = b => String(b.dc || b.c);
+      const tbl = () => {
+        let h = '<table style="width:100%;font-size:12px;border-collapse:collapse;"><tr style="color:#64748B;text-align:right;"><th style="text-align:left;padding:5px">Ckt</th><th style="text-align:left">Cable</th><th>Boxes</th><th>Feed</th><th>Legs</th><th>3-way</th><th>Total</th></tr>';
+        ALL.forEach(c => { const s = ST[c]; h += `<tr data-c="${c}" style="border-top:1px solid #E2E8F0;cursor:pointer;text-align:right;${sel === String(c) ? 'background:#F1F5F9;' : ''}"><td style="text-align:left;padding:5px"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${M.HX[c]};margin-right:6px"></span>${c} <span style="color:#64748B;font-size:11px">${wiring3dEsc(M.NAME[c])}</span></td><td style="text-align:left">${M.CAB[c]}${s.th ? ' + ' + TC(c) : ''}</td><td>${s.n}</td><td>${(s.w + s.c + s.f).toFixed(0)}</td><td>${s.l.toFixed(0)}</td><td>${s.th.toFixed(0)}</td><td>${s.n ? s.t.toFixed(0) + ' ft' : 'n/a'}</td></tr>`; });
+        const by = {}; ALL.forEach(c => { const s = ST[c]; by[M.CAB[c]] = (by[M.CAB[c]] || 0) + s.t - s.th * 1.1; if (s.th) by[TC(c)] = (by[TC(c)] || 0) + s.th * 1.1; });
+        h += `<tr style="border-top:2px solid #CBD5E1;font-weight:600;"><td colspan="6" style="padding:6px 5px">${Object.entries(by).map(([k, v]) => 'NM-B ' + k + ': ' + Math.ceil(v) + ' ft').join(' · ')}</td><td style="text-align:right">${Math.ceil(GT)} ft</td></tr></table>`;
+        const t = body.querySelector('#w3dTbl'); t.innerHTML = h; t.querySelectorAll('tr[data-c]').forEach(r => r.onclick = () => setSel(r.dataset.c === sel ? '0' : r.dataset.c));
+      };
+      const chips = () => {
+        const el = body.querySelector('#w3dChips'); el.innerHTML = '';
+        const mk = (c, t, col) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn' + (sel === String(c) ? ' btn-primary' : ' btn-secondary'); b.style.cssText = 'font-size:11px;padding:3px 9px;'; b.innerHTML = (col ? `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:5px"></span>` : '') + wiring3dEsc(t); b.onclick = () => setSel(c); el.appendChild(b); };
+        mk(0, 'All'); ALL.forEach(c => mk(c, c + ' · ' + M.NAME[c].split(' (')[0], M.HX[c])); mk('FA', 'FA', M.HX.FA);
+      };
+      const vis = () => { Object.keys(L).forEach(k => { G[k].visible = !!L[k]; }); };
+      const build = () => {
+        [G.d, G.f, G.t, G.l].forEach(g => { while (g.children.length) g.remove(g.children[0]); }); ms.length = 0;
+        B.forEach(b => { const on = sel === '0' || key(b) === sel || b.k === 'p', col = H(M.HX[b.dc || b.c]);
+          const g = b.k === 'c' ? new THREE.SphereGeometry(.3, 14, 10) : b.k === 'p' ? new THREE.BoxGeometry(.9, 1.7, .45) : b.dc === 'FA' ? new THREE.OctahedronGeometry(.32) : new THREE.BoxGeometry(.4, .4, .4);
+          const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: on ? 1 : .1 })); m.position.copy(P(b.x, b.y, b.z)); m.userData = b; G.d.add(m); ms.push(m);
+          if (b.off) { const r = new THREE.Mesh(new THREE.RingGeometry(.45, .6, 20), new THREE.MeshBasicMaterial({ color: 0xe24b4a, side: 2 })); r.position.copy(m.position); r.rotation.x = -Math.PI / 2; G.d.add(r); }
+          if (on) G.t.add(lab(b.dc === 'FA' ? b.id + ' FA' : b.id >= 100 ? (b.id === 100 ? 'WH' : 'AH') : b.id + (M.SWN[b.id] ? (M.SWN[b.id][0] ? ' 3-way+' + M.SWN[b.id][1] + 'S' : ' ' + M.SWN[b.id][1] + 'S') : ''), b.x, b.y, b.z + .8, .5, TX)); });
+        ALL.forEach((c, ci) => { if (sel !== '0' && sel !== String(c)) return; const lj = (ci - 6) * .05;
+          R[c].E.forEach(e => { const a = e.a, b = e.b, z = PL - .25 + lj; let pts;
+            if (e.t === 'w') pts = [P(a.x, a.y, a.z), P(b.x, b.y, a.z), P(b.x, b.y, b.z)];
+            else if (e.t === 'c') { pts = (a.k === 'c' && b.k === 'c') ? arc(a, b, z, .2) : rounded([P(a.x, a.y, a.z), P(a.x, a.y, z), P(b.x, b.y, z), P(b.x, b.y, b.z)], 1.2); }
+            else { const zf = .08 + lj * .4, pa = a.k === 'p' ? PF : a.z; pts = rounded([P(a.x, a.y, pa), P(a.x, a.y, zf), P(b.x, a.y, zf), P(b.x, b.y, zf), P(b.x, b.y, b.z)], 1.2); }
+            const geo = new THREE.BufferGeometry().setFromPoints(pts);
+            if (e.g === '3') { const ln = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: H('#7f77dd'), dashSize: .45, gapSize: .25 })); ln.computeLineDistances(); G.f.add(ln); }
+            else (e.g === 'l' ? G.l : G.f).add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: H(M.HX[c]) }))); }); });
+        vis(); draw2(); tbl(); chips();
+      };
+      const setSel = c => { sel = String(c); build(); };
+      const top = body.querySelector('#w3dTop');
+      const grp = () => { const d = document.createElement('span'); d.style.cssText = 'display:inline-flex;gap:3px;margin-right:8px;'; top.appendChild(d); return d; };
+      const btn = (host, label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-secondary'; b.style.cssText = 'font-size:11px;padding:3px 9px;'; b.textContent = label; b.onclick = () => fn(b); host.appendChild(b); return b; };
+      const view = (az, e, d) => { S.az = az; S.el = e; if (d) S.d = d; upd(); draw2(); };
+      const g1 = grp(); [['3D', 28, 52, 58], ['Top', 0, 89, 48], ['Front', 0, 6, 50], ['Side', 90, 6, 50]].forEach(v => btn(g1, v[0], () => view(v[1], v[2], v[3])));
+      const g2 = grp(); const mb = btn(g2, 'Rotate', () => { mode = mode === 'rot' ? 'pan' : 'rot'; mb.textContent = mode === 'rot' ? 'Rotate' : 'Move'; });
+      const g3 = grp(); [['Walls', 'w'], ['Rooms', 'r'], ['Cabinets', 'k'], ['Devices', 'd'], ['Labels', 't'], ['Legs', 'l'], ['Joists', 'c']].forEach(([n, k]) => btn(g3, n, b => { L[k] = !L[k]; b.style.opacity = L[k] ? 1 : .45; vis(); draw2(); }));
+      const off = B.filter(b => b.off).length;
+      body.querySelector('#w3dNote').textContent = 'Each circuit is its own NM-B cable (no conduit). In-wall runs go horizontal then vertical inside the wall; ceiling runs go free-angle; the island is fed along the floor. Dedicated circuits 1/3, 5/7, 9, 10, 11/13, 15/17 are included; 19/21 outdoor unit is not on the unit plan. Fire alarm (FA) is low voltage and not counted. ' + off + ' box(es) off a mapped wall. Estimate: includes 8 in slack per box end and 10% waste.';
+      let dn = null; const el = rd.domElement;
+      const ray = e => { const r = el.getBoundingClientRect(), rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), cam); return rc; };
+      const ground = e => { const pt = new THREE.Vector3(); return ray(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -S.t.y), pt) ? pt : null; };
+      const pan = (dx, dy) => { const a = S.az * Math.PI / 180, k = S.d * .0018, se = Math.sin(S.el * Math.PI / 180); S.t.x -= dx * Math.cos(a) * k + dy * Math.sin(a) * k * se; S.t.z += dx * Math.sin(a) * k - dy * Math.cos(a) * k * se; S.t.x = Math.max(-5, Math.min(32, S.t.x)); S.t.z = Math.max(-5, Math.min(36, S.t.z)); };
+      el.onpointerdown = e => { dn = [e.clientX, e.clientY, e.button]; el.setPointerCapture(e.pointerId); };
+      el.onpointerup = () => { dn = null; };
+      el.onpointermove = e => { if (dn) { const dx = e.clientX - dn[0], dy = e.clientY - dn[1]; dn[0] = e.clientX; dn[1] = e.clientY; if (mode === 'rot' && dn[2] === 0) { S.az -= dx * .4; S.el = Math.max(4, Math.min(89, S.el + dy * .4)); } else pan(dx, dy); upd(); draw2(); return; }
+        const h = ray(e).intersectObjects(ms)[0]; if (h) { const b = h.object.userData; tip.style.display = 'block'; tip.textContent = '#' + b.id + ' ' + b.t + ' · ' + (b.dc === 'FA' ? 'fire alarm, low voltage' : 'ckt ' + (b.dc || b.c || 'panel')) + ' · ' + Math.round(b.z * 12) + ' in AFF' + (M.SW[b.id] ? ' · switches: ' + M.SW[b.id] : '') + (M.LEG[b.id] ? ' · controls: ' + M.LEG[b.id].join(', ') : '') + (b.off ? ' · off wall' : ''); } else tip.style.display = 'none'; };
+      el.onwheel = e => { e.preventDefault(); const g0 = ground(e); S.d = Math.max(8, Math.min(140, S.d * (e.deltaY > 0 ? 1.1 : .9))); upd(); const gg = ground(e); if (g0 && gg) { S.t.x += g0.x - gg.x; S.t.z += g0.z - gg.z; } upd(); draw2(); };
+      el.ondblclick = () => { S.t = P(13.5, 13.5, 2); upd(); draw2(); };
+      el.tabIndex = 0; el.onkeydown = e => { const k = e.key; if (k.startsWith('Arrow')) { e.preventDefault(); pan(k === 'ArrowLeft' ? -20 : k === 'ArrowRight' ? 20 : 0, k === 'ArrowUp' ? -20 : k === 'ArrowDown' ? 20 : 0); upd(); draw2(); } };
+      upd(); build(); rs();
     }
     // ---- AI count check -------------------------------------------------
     // The AI counts the model drawing twice (4 sheet quarters each). The result
@@ -3003,7 +3160,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const store = quantityStore(); const template = store.templates?.[type];
         // Active tabs = tabs with a drawing; tabs sharing the same drawing are read together.
         const plans = new Map(); const keyOf = d => String(d.storagePath || d.storage_path || (d.dataUrl || '').slice(0, 300) || d.name || '');
-        const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && quantityModelSystemDrawing(template, sys));
+        const roughDrawing = !!quantityModelSystemDrawing(template, 'Rough-In'); const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && (quantityModelSystemDrawing(template, sys) || roughDrawing));
         if (!systems.includes(current)) { if (!quantityModelSystemDrawing(template, 'Rough-In')) throw new Error('This model has no drawing yet.'); systems.push(current); }
         systems.forEach(sys => { const d = quantityModelSystemDrawing(template, sys) || quantityModelSystemDrawing(template, 'Rough-In'); const k = keyOf(d); if (!plans.has(k)) plans.set(k, { drawing: d, tabs: [] }); plans.get(k).tabs.push(sys); });
         if (!projectProfileComplete()) throw new Error('Answer the Project profile questions first (Project Setup → Project profile). The AI needs them to count correctly.');
@@ -3051,6 +3208,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             }
           });
         }
+        quantityAiPersist();
         if (!currentDone) throw new Error(`Nothing was read for the ${current} tab.`);
         quantityAiReview = { type, system: current, rows: {}, at, verified: false }; quantityAiLastTotals = currentDone.totals;
         quantityPlanSetMarkers(currentDone.markers); quantityAiCache[`${type}|${current}`].markers = quantityPlan.markers; quantityPlan.hidden = {}; quantityPlanFill(current); quantityPlanRenderMarks(); quantityPlanVerifyButton();
