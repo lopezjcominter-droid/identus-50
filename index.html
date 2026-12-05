@@ -2711,6 +2711,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     let quantityChecklistTemplateSystem = 'Rough-In';
     function quantityOpenChecklistTemplate(type, system) {
+      quantityAiHydrate();
       if (!quantityIsAdmin()) return;
       try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); } catch (_) {}
       quantityChecklistTemplateType = String(type || '').trim().toUpperCase();
@@ -2736,7 +2737,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       quantityRenderChecklistTemplateRows(rows);
       const systemPicker = document.createElement('div');
       systemPicker.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
-      systemPicker.innerHTML = quantitySetupSystems().map(sys => { const on = sys === tplSystem; const has = !!quantityModelSystemDrawing(template, sys); return `<button type="button" class="btn ${on ? 'btn-primary' : 'btn-secondary'}" style="font-size:11px;padding:4px 9px;" onclick='quantityOpenChecklistTemplate(${JSON.stringify(quantityChecklistTemplateType)},${JSON.stringify(sys)})'>${officialFinalEscape(sys)} ${has ? '✓' : '—'}</button>`; }).join('');
+      systemPicker.innerHTML = quantitySetupSystems().map(sys => `<button type="button" class="btn" data-qsys="${officialFinalEscape(sys)}" style="font-size:11px;padding:4px 9px;border:1px solid;" onclick='quantityOpenChecklistTemplate(${JSON.stringify(quantityChecklistTemplateType)},${JSON.stringify(sys)})'>${officialFinalEscape(sys)} <span class="qmark"></span></button>`).join('');
       const hasDrawing = !!quantityModelSystemDrawing(template, tplSystem);
       if (!hasDrawing) {
         const systems = [tplSystem];
@@ -2759,7 +2760,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         note.innerHTML = `<strong>Not saved yet.</strong> These lines are a copy of the Rough-In checklist to get you started. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
         content.prepend(note);
       }
-      content.prepend(systemPicker);
+      content.prepend(systemPicker); quantityRefreshTabStatus();
       const excelBar = document.createElement('div');
       excelBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;color:#475569;';
       excelBar.innerHTML = `<label class="btn btn-primary" style="font-size:11px;padding:5px 9px;cursor:pointer;">⬆ Upload Excel (all systems)<input type="file" accept=".xlsx" style="display:none" onchange="quantityImportAllChecklistsExcel(this)"></label><label class="btn btn-secondary" style="font-size:11px;padding:5px 9px;cursor:pointer;">⬆ Upload Excel (${officialFinalEscape(tplSystem)})<input type="file" accept=".xlsx" style="display:none" onchange="quantityImportChecklistExcel(this)"></label><button type="button" class="btn btn-secondary" style="font-size:11px;padding:5px 9px;" onclick="quantityExportChecklistsExcel()">⬇ Excel template (all checklists)</button><button type="button" class="btn btn-secondary" style="font-size:11px;padding:5px 9px;" onclick="quantityAiCountCheck()">🎯 AI count check</button><span>Quantity 0 or empty is not added. Systems that are off for this model are skipped.</span>`;
@@ -2767,7 +2768,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const apprBar = document.createElement('div'); apprBar.id = 'quantityApprovalStatus'; apprBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;padding:6px 10px;border:1px solid #E2E8F0;border-radius:8px;background:#F8FAFC;font-size:12px;'; content.prepend(apprBar); setTimeout(quantityRefreshApprovalUi, 0);
       const aiHost = document.createElement('div'); aiHost.id = 'quantityAiReview'; aiHost.style.cssText = 'margin-bottom:10px;'; excelBar.after(aiHost); const tagHost = document.createElement('div'); tagHost.id = 'quantityAiTags'; excelBar.after(tagHost); const legendHost = document.createElement('div'); legendHost.id = 'quantityAiLegend'; legendHost.style.cssText = 'margin-bottom:8px;'; excelBar.after(legendHost); quantityAiLegendRefresh(); quantityAiReview = null; quantityAiTags = null; quantityAiLastTotals = null; quantityPlan = null;
       modal.style.display = 'flex';
-      quantityPlanMount(quantityModelSystemDrawing(template, tplSystem)); quantityAiRestore(quantityChecklistTemplateType, tplSystem);
+      quantityPlanMount(quantityModelSystemDrawing(template, tplSystem)); quantityAiRestore(quantityChecklistTemplateType, tplSystem); quantityAiPersist();
     }
     // ---- AI count check -------------------------------------------------
     // The AI counts the model drawing twice (4 sheet quarters each). The result
@@ -3014,7 +3015,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             const totals = passes.map(results => { const t = {}; let failed = 0; results.forEach(r => { if (r.status !== 'fulfilled') { failed++; return; } (r.value.items || []).forEach(i => { if (tabOf(i) !== tab) return; const c = quantityAiLine(tab, i, catalogs[tab]); if (c) t[c] = (t[c] || 0) + i.count; }); }); return { t, failed }; });
             const markers = []; passes[0].forEach((r, ri) => { if (r.status !== 'fulfilled') return; const part = regions[ri], n = tiled ? part - 5 : part - 1, cols = tiled ? 3 : 2; (r.value.items || []).forEach(it => { if (tabOf(it) !== tab) return; const cat = quantityAiLine(tab, it, catalogs[tab]); if (!cat) return; (it.points || []).forEach(q => markers.push({ cat, symbol: cat, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); }); });
             const marks = markers.map((m, mi) => ({ id: mi + 1, on: true, manual: false, ...m }));
-            quantityAiCache[`${type}|${tab}`] = { markers: marks, totals, at, verified: false };
+            quantityAiCache[`${type}|${tab}`] = { markers: marks, totals, at, verified: false }; quantityAiPersist();
             if (tab === current) currentDone = { totals, markers };
             else { // other tabs: draft their list now if it is empty, so changing tab shows it without another call
               const own = tab === 'Rough-In' ? template.checklist : template.systemDrawings?.[tab]?.checklist; const hasSaved = (Array.isArray(own) ? own : []).some(l => Number(l?.takeoff) > 0);
@@ -3143,6 +3144,29 @@ Object.assign(APP_TRANSLATIONS.en, {
     // the review table, and Save is blocked until the count is verified.
     const QUANTITY_AI_COLORS = { recept: '#DC2626', switch: '#2563EB', box: '#7C3AED', smoke: '#EA580C', data: '#0891B2', fixture: '#16A34A' };
     let quantityPlan = null, quantityAiLastTotals = null; const quantityChecklistDrafts = {}, quantityAiCache = {};
+    // Work in progress survives closing the window: AI readings, markers, drafts and the "verified" flag are kept on this device per project.
+    let quantityAiHydratedFor = '';
+    const quantityAiStateKey = () => 'qai_state_v1:' + PROJECT_ID;
+    function quantityAiHydrate() {
+      if (quantityAiHydratedFor === String(PROJECT_ID)) return; quantityAiHydratedFor = String(PROJECT_ID);
+      try { const st = JSON.parse(localStorage.getItem(quantityAiStateKey()) || '{}'); Object.entries(st.cache || {}).forEach(([k, v]) => { if (!quantityAiCache[k]) quantityAiCache[k] = v; }); Object.entries(st.drafts || {}).forEach(([k, v]) => { if (!quantityChecklistDrafts[k]) quantityChecklistDrafts[k] = v; }); } catch (_) {}
+    }
+    function quantityAiPersist() {
+      try { localStorage.setItem(quantityAiStateKey(), JSON.stringify({ cache: quantityAiCache, drafts: quantityChecklistDrafts })); } catch (_) {}
+      quantityRefreshTabStatus();
+    }
+    // Tab colour: green = checked and saved, yellow = pending (counted / edited but not verified), gray = nothing yet.
+    function quantityTabState(type, sys, template) {
+      const c = quantityAiCache[`${type}|${sys}`], d = quantityChecklistDrafts[`${type}|${sys}`];
+      if (c && c.verified) return 'green';
+      if (c || (Array.isArray(d) && d.some(l => Number(l?.takeoff) > 0))) return 'yellow';
+      return (quantityModelSystemChecklist(template, sys) || []).some(l => Number(l?.takeoff) > 0) ? 'green' : 'gray';
+    }
+    const QUANTITY_TAB_COLORS = { green: ['#DCFCE7', '#86EFAC', '#166534'], yellow: ['#FEF3C7', '#FCD34D', '#92400E'], gray: ['#F1F5F9', '#CBD5E1', '#64748B'] };
+    function quantityRefreshTabStatus() {
+      const type = quantityChecklistTemplateType; const template = quantityStore().templates?.[type]; if (!template) return;
+      document.querySelectorAll('[data-qsys]').forEach(b => { const st = quantityTabState(type, b.dataset.qsys, template); const [bg, bd, fg] = QUANTITY_TAB_COLORS[st]; const on = b.dataset.qsys === quantityChecklistTemplateSystem; b.style.background = bg; b.style.borderColor = on ? '#1D4ED8' : bd; b.style.color = fg; b.style.boxShadow = on ? '0 0 0 2px #93C5FD' : 'none'; b.querySelector('.qmark').textContent = st === 'green' ? '✓' : st === 'yellow' ? '●' : '—'; });
+    }
     // Which AI categories belong on each tab of the model checklist.
     const QUANTITY_AI_SYSTEM_CATS = { 'Rough-In': ['recept', 'switch', 'fixture', 'smoke', 'data', 'box'], 'Trim-Out': ['recept', 'switch', 'fixture', 'smoke', 'data'], 'Fire Alarm': ['smoke'], Data: ['data'], Lighting: ['fixture', 'switch'] };
     const quantityAiSystemCats = system => QUANTITY_AI_SYSTEM_CATS[system] || [];
@@ -3177,7 +3201,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityPlanRenderMarks() {
       const p = quantityPlan, host = document.getElementById('quantityPlanMarks'); if (!p || !host) return;
       host.innerHTML = p.markers.filter(m => !p.hidden[m.cat]).map(m => `<div data-mk="${m.id}" title="${officialFinalEscape(m.cat)}${m.manual ? ' (added)' : ''} — tap to ${m.on ? 'remove' : 'restore'}" style="position:absolute;left:${m.x * p.w}px;top:${m.y * p.h}px;width:var(--mk);height:var(--mk);margin:calc(var(--mk)/-2) 0 0 calc(var(--mk)/-2);border-radius:50%;box-sizing:border-box;border:calc(var(--mk)/6) ${m.on ? 'solid' : 'dashed'} ${m.on ? quantityAiColor(m.cat) : '#64748B'};background:${m.on ? (quantityAiColor(m.cat)) + '33' : 'transparent'};opacity:${m.on ? 1 : 0.55};cursor:pointer;"></div>`).join('');
-      const cache = quantityAiCache[`${quantityChecklistTemplateType}|${quantityChecklistTemplateSystem}`]; if (cache) cache.markers = p.markers;
+      const cache = quantityAiCache[`${quantityChecklistTemplateType}|${quantityChecklistTemplateSystem}`]; if (cache) { cache.markers = p.markers; quantityAiPersist(); }
       const counts = quantityPlanCounts(); const legend = document.getElementById('quantityPlanLegend');
       const addSel = document.getElementById('quantityPlanAdd'); if (addSel) { const cur = addSel.value; const names = [...new Set([...quantityAiCatalog(quantityChecklistTemplateSystem), ...p.markers.map(m => m.cat)])]; addSel.innerHTML = '<option value="">— pan only</option>' + names.map(n => `<option value="${officialFinalEscape(n)}">+ ${officialFinalEscape(n)}</option>`).join(''); if (names.includes(cur)) addSel.value = cur; addSel.onchange = () => { const v = document.getElementById('quantityPlanView'); if (v) v.style.cursor = addSel.value ? 'crosshair' : 'grab'; }; }
       const allBtn = document.getElementById('quantityPlanAll'); if (allBtn) { const cats = [...new Set(p.markers.map(m => m.cat))]; allBtn.style.display = cats.length > 1 ? '' : 'none'; allBtn.textContent = cats.every(c => p.hidden[c]) ? 'Select all' : 'Deselect all'; }
@@ -3190,7 +3214,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!quantityPlan) return; quantityPlan.markers = markers.map((m, i) => ({ id: i + 1, on: true, manual: false, ...m })); quantityPlan.hidden = {}; quantityPlanRenderMarks();
     }
     function quantityPlanVerify() {
-      if (!quantityAiReview) return; quantityAiReview.verified = !quantityAiReview.verified; { const ck = `${quantityChecklistTemplateType}|${quantityChecklistTemplateSystem}`; if (quantityAiCache[ck]) quantityAiCache[ck].verified = quantityAiReview.verified; } quantityPlanVerifyButton(); if (quantityAiLastTotals) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
+      if (!quantityAiReview) return; quantityAiReview.verified = !quantityAiReview.verified; { const ck = `${quantityChecklistTemplateType}|${quantityChecklistTemplateSystem}`; if (quantityAiCache[ck]) quantityAiCache[ck].verified = quantityAiReview.verified; quantityAiPersist(); } quantityPlanVerifyButton(); if (quantityAiLastTotals) quantityAiRenderReview(quantityAiLastTotals, quantityStore());
     }
     function quantityPlanVerifyButton() {
       const b = document.getElementById('quantityPlanVerify'); if (!b) return; const r = quantityAiReview; b.style.display = r ? '' : 'none';
