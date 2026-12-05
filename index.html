@@ -2799,7 +2799,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     };
     const WIRING3D_PLAN = {};
     async function wiring3dLoadPlan(type) {
-      if (WIRING3D_PLAN[type]) return WIRING3D_PLAN[type];
+      if (WIRING3D_PLAN[type]) return WIRING3D_PLAN[type]; delete WIRING3D_PLAN[type];
       const template = (quantityStore().templates || {})[type], d = template && quantityModelSystemDrawing(template, 'Rough-In'); if (!d) return null;
       try {
         const url = quantityResolveDrawingUrl(d.dataUrl, d.storagePath) || await quantityStoragePreviewUrl(d.storagePath || d.storage_path);
@@ -2816,7 +2816,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           scan((y, x) => dark[y * W + x], H, W, false); scan((x, y) => dark[y * W + x], W, H, true);
           return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs });
         } finally { try { pdf.destroy(); } catch (_) {} }
-      } catch (e) { console.warn('plan read failed', e); return (WIRING3D_PLAN[type] = null); }
+      } catch (e) { console.warn('plan read failed', e); return null; }
     }
     function wiring3dWalls(P, ppf) {
       const pxf = P.W / (P.wpt / ppf), out = [];
@@ -2938,7 +2938,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     async function wiring3dOpen(type) {
       type = String(type || quantityChecklistTemplateType || '').toUpperCase();
       wiring3dClose();
-      if (!WIRING3D_MODELS[type] && !(type in WIRING3D_PLAN)) { try { quantityAiHydrate(); } catch (_) {} const t0 = document.createElement('div'); t0.id = 'quantityWiring3dModal'; t0.className = 'quantity-modal-overlay'; t0.style.cssText = 'display:flex;z-index:10090 !important;'; t0.innerHTML = '<div class="quantity-modal-card" style="background:#fff;padding:22px;max-width:420px;">Reading the plan walls…</div>'; wiring3dClose(); document.body.appendChild(t0); await wiring3dLoadPlan(type); wiring3dClose(); }
+      if (!WIRING3D_MODELS[type] && !WIRING3D_PLAN[type]) { try { quantityAiHydrate(); } catch (_) {} const t0 = document.createElement('div'); t0.id = 'quantityWiring3dModal'; t0.className = 'quantity-modal-overlay'; t0.style.cssText = 'display:flex;z-index:10090 !important;'; t0.innerHTML = '<div class="quantity-modal-card" style="background:#fff;padding:22px;max-width:420px;">Reading the plan walls…</div>'; wiring3dClose(); document.body.appendChild(t0); await wiring3dLoadPlan(type); wiring3dClose(); }
       let M = WIRING3D_MODELS[type] || wiring3dGenericModel(type);
       const modal = document.createElement('div');
       modal.id = 'quantityWiring3dModal'; modal.className = 'quantity-modal-overlay'; modal.style.cssText = 'display:flex;z-index:10090 !important;';
