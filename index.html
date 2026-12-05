@@ -2925,17 +2925,19 @@ Object.assign(APP_TRANSLATIONS.en, {
     // writes the same lines people write (Rough-In: gang boxes, round box, fan rated, pancake, loadcenter...).
     const quantityAiNorm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
     const QUANTITY_RI_DEFAULTS = ['4X4 DEEP METAL BOX + SINGLE GANG RAISE COVER', '4X4 DEEP METAL BOX + DOUBLE GANG RAISE COVER', '3 - GANG METAL BOX (RAISE COVER INCLUDED)', '4 - GANG METAL BOX (RAISE COVER INCLUDED)', 'ROUND BOX', 'FAN RATED JUNCTION BOX', 'PANCAKE BOX', '125A 1PH - 208/120V 3W MLO LOADCENTER', '4X4 DEEP METAL BOX + SINGLE GANG RAISE COVER (FA MODULE)', 'EV CHARGER RECEPTACLE BOX', 'WEATHERPROOF RECEPTACLE (WP) BOX'];
+    const QUANTITY_SWITCH_PLATES = ['SWITCH COVER PLATE - SINGLE GANG', 'SWITCH COVER PLATE - DOUBLE GANG', 'SWITCH COVER PLATE - 3-GANG', 'SWITCH COVER PLATE - 4-GANG'];
     function quantityAiCatalog(system) {
       const f = {}; Object.values(quantityStore().templates || {}).forEach(t => { const cl = system === 'Rough-In' ? t.checklist : t.systemDrawings?.[system]?.checklist; (Array.isArray(cl) ? cl : []).forEach(l => { if (!(Number(l?.takeoff) > 0)) return; const k = String(l.description || '').trim().toUpperCase(); if (k) f[k] = (f[k] || 0) + 1; }); });
       let list = Object.entries(f).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([k]) => k);
       if (system === 'Rough-In') list = [...new Set([...QUANTITY_RI_DEFAULTS, ...list])];
-      if (system === 'Trim-Out') list = [...new Set([...list, 'DOUBLE GANG COVER PLATE', '3-GANG COVER PLATE', '4-GANG COVER PLATE'])];
+      if (system === 'Trim-Out') list = [...new Set([...list.map(c => /^SWITCH\b/i.test(c) ? c.replace(/\s*\+\s*COVER PLATE\s*$/i, '') : c).filter(c => !/^(DOUBLE GANG|3-GANG|4-GANG) COVER PLATE$/i.test(c)), ...QUANTITY_SWITCH_PLATES])];
       return list.slice(0, 33);
     }
     function quantityAiLine(system, item, catalog) {
       const sym = String(item.symbol || '').trim(), tg = String(item.tag || '').trim(); const name = (tg && !quantityAiNorm(sym).split(' ').includes(quantityAiNorm(tg)) && !quantityAiNorm(sym).endsWith(quantityAiNorm(tg)) ? `${sym} ${tg}` : sym).trim(); const nk = quantityAiNorm(name);
       if (system === 'Rough-In' && /load\W*center|panel/i.test(name)) { const amps = (name.match(/(\d{2,3})\s*A\b/i) || [])[1]; return amps ? `${amps}A 1PH - 208/120V 3W MLO LOADCENTER` : 'LOADCENTER (VERIFY AMPS)'; }
       const hit = catalog.find(c => quantityAiNorm(c) === nk); if (hit) return hit;
+      if (system === 'Trim-Out' && /^switch\b/i.test(name) && !/cover plate\s*-/i.test(name)) { const base = name.replace(/\s*\+\s*cover plate\s*$/i, ''); const h2 = catalog.find(c => quantityAiNorm(c) === quantityAiNorm(base)); if (h2) return h2; }
       if (system !== 'Rough-In' && /switch/i.test(name) && /4\W*way|\bS4\b/i.test(name)) return 'SWITCH - 4-WAY (S4) + COVER PLATE';
       if (system === 'Rough-In') {
         const D = QUANTITY_RI_DEFAULTS; const fb = /double|2\W*gang/i.test(name) ? D[1] : /3\W*gang|triple/i.test(name) ? D[2] : /4\W*gang|quad/i.test(name) ? D[3] : /fan/i.test(name) ? D[5] : /pancake/i.test(name) ? D[6] : /load\W*center|panel/i.test(name) ? D[7] : /round|octagon|ceiling|smoke|detector/i.test(name) ? D[4] : /ev charger/i.test(name) ? D[9] : /weatherproof|\bWP\b/i.test(name) ? D[10] : /single|gang|box|recept|switch|outlet|data/i.test(name) ? D[0] : '';
@@ -2948,7 +2950,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityAiTabContext(system) {
       const map = {
         'Rough-In': 'ROUGH-IN takeoff: count BOXES, not devices. One box per location: wall devices (receptacles, switches, dimmers, data outlets, horn/strobes) sharing one location are ONE multi-gang box (2 devices side by side = DOUBLE GANG, 3 = 3-GANG, 4 = 4-GANG, a lone device = SINGLE GANG; a 3-way or 4-way switch is a normal switch, so a lone one is SINGLE GANG and two switches together of any type are DOUBLE GANG, up to 4-GANG); ceiling lights, smoke / CO / heat detectors = ROUND BOX; ceiling fans = FAN RATED JUNCTION BOX; wall lights = PANCAKE BOX; electrical panel = LOADCENTER; fire alarm water-flow / valve / control module connections = SINGLE GANG (FA MODULE). For the electrical panel read the amperage from the panel schedule or the panel label on the sheet and write it as "<amps>A 1PH - 208/120V 3W MLO LOADCENTER"; never guess it: if the amperage is not readable write "LOADCENTER (VERIFY AMPS)".',
-        'Trim-Out': 'TRIM-OUT takeoff. Count the devices that receive trim and cover plates: receptacles (GFCI, USB, dedicated), switches and dimmers, light fixtures, ceiling fans, smoke detectors. Name each symbol as in the legend. GANG COVER PLATES: when 2, 3 or 4 wall devices (switches, receptacles, dimmers) sit together at one location under ONE plate, also list one "DOUBLE GANG COVER PLATE", "3-GANG COVER PLATE" or "4-GANG COVER PLATE" for that location (marked at the group), while still counting each device by its own type. SWITCH TYPES: there is NO double switch. Switches are only SINGLE POLE (S), 3-WAY (S3) and, in some cases, 4-WAY (S4); two switches in the same gang are two separate single-pole switches (or 3-way / 4-way, by their tag), each counted on its own.',
+        'Trim-Out': 'TRIM-OUT takeoff. Count the devices that receive trim and cover plates: receptacles (GFCI, USB, dedicated), switches and dimmers, light fixtures, ceiling fans, smoke detectors. Name each symbol as in the legend. SWITCHES COUNT TWICE: (1) each switch by its own type (single pole, 3-way, 4-way), written WITHOUT cover plate; (2) the switch cover plates, one plate per location whatever the switch types: a lone switch = "SWITCH COVER PLATE - SINGLE GANG", 2 switches together = "SWITCH COVER PLATE - DOUBLE GANG", 3 = "SWITCH COVER PLATE - 3-GANG", 4 = "SWITCH COVER PLATE - 4-GANG" (a 3-way next to a single-pole shares one plate); mark the plate item at the group. Receptacle lines keep their own cover plate in the name. SWITCH TYPES: there is NO double switch. Switches are only SINGLE POLE (S), 3-WAY (S3) and, in some cases, 4-WAY (S4); two switches in the same gang are two separate single-pole switches (or 3-way / 4-way, by their tag), each counted on its own.',
         'Fire Alarm': 'FIRE ALARM takeoff. Count ONLY fire alarm and life-safety devices: smoke, heat and CO detectors, smoke alarm + strobe, horn / strobes, pull stations. Ignore everything else.',
         Data: 'DATA takeoff. Count ONLY data / telecom / communication outlets and their boxes. Ignore everything else.',
         Lighting: 'LIGHTING takeoff. Count ONLY light fixtures (by fixture tag) and the switches / dimmers that control them. Ignore receptacles and everything else. SWITCH TYPES: there is NO double switch. Switches are only SINGLE POLE (S), 3-WAY (S3) and, in some cases, 4-WAY (S4); two switches in the same gang are two separate single-pole switches (or 3-way / 4-way, by their tag), each counted on its own.'
@@ -2961,12 +2963,6 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityPlanLinesFrom(markers, system) {
       const by = new Map(); markers.filter(m => m.on !== false).forEach(m => by.set(m.cat, (by.get(m.cat) || 0) + 1));
       const order = quantityAiCatalog(system); const rank = k => { const x = order.indexOf(k); return x < 0 ? 999 : x; };
-      // Trim-Out gang plates follow the Rough-In gang boxes of the same model (a double-gang box takes a double-gang plate).
-      if (system === 'Trim-Out') {
-        const ri = quantityStore().templates?.[quantityChecklistTemplateType]?.checklist; const gang = { '2': 'DOUBLE GANG COVER PLATE', '3': '3-GANG COVER PLATE', '4': '4-GANG COVER PLATE' };
-        const fromRi = {}; (Array.isArray(ri) ? ri : []).forEach(l => { const n = Number(l?.takeoff) || 0; const d = String(l?.description || '').toUpperCase(); const g = /DOUBLE\W*GANG/.test(d) ? '2' : /\b3\W*GANG/.test(d) ? '3' : /\b4\W*GANG/.test(d) ? '4' : ''; if (g && n > 0) fromRi[gang[g]] = (fromRi[gang[g]] || 0) + n; });
-        if (Object.keys(fromRi).length) { by.forEach((_, k) => { if (/GANG COVER PLATE/i.test(k)) by.delete(k); }); Object.entries(fromRi).forEach(([k, n]) => by.set(k, n)); }
-      }
       return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff }));
     }
     async function quantityAiCountCheck() {
