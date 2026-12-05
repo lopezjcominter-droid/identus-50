@@ -3149,11 +3149,31 @@ Object.assign(APP_TRANSLATIONS.en, {
     const quantityAiStateKey = () => 'qai_state_v1:' + PROJECT_ID;
     function quantityAiHydrate() {
       if (quantityAiHydratedFor === String(PROJECT_ID)) return; quantityAiHydratedFor = String(PROJECT_ID);
+      quantityAiRemoteLoad();
       try { const st = JSON.parse(localStorage.getItem(quantityAiStateKey()) || '{}'); Object.entries(st.cache || {}).forEach(([k, v]) => { if (!quantityAiCache[k]) quantityAiCache[k] = v; }); Object.entries(st.drafts || {}).forEach(([k, v]) => { if (!quantityChecklistDrafts[k]) quantityChecklistDrafts[k] = v; }); } catch (_) {}
     }
+    let quantityAiRemoteTimer = null, quantityAiRemoteOk = true;
     function quantityAiPersist() {
       try { localStorage.setItem(quantityAiStateKey(), JSON.stringify({ cache: quantityAiCache, drafts: quantityChecklistDrafts })); } catch (_) {}
       quantityRefreshTabStatus();
+      clearTimeout(quantityAiRemoteTimer); quantityAiRemoteTimer = setTimeout(quantityAiRemoteSave, 1500);
+    }
+    // Shared copy in Supabase (table quantity_ai_state); if the table is missing the local copy keeps working.
+    async function quantityAiRemoteSave() {
+      if (!quantityAiRemoteOk || !sbClient || LOCAL_PROJECT_MODE || !quantityIsAdmin()) return;
+      const keys = new Set([...Object.keys(quantityAiCache), ...Object.keys(quantityChecklistDrafts)]); const rows = [];
+      keys.forEach(k => { const [unit_type, system] = k.split('|'); if (!unit_type || !system) return; const c = quantityAiCache[k]; const d = quantityChecklistDrafts[k]; rows.push({ project_id: PROJECT_ID, unit_type, system, state: c || {}, draft: Array.isArray(d) ? d : null, verified: !!(c && c.verified), updated_at: new Date().toISOString() }); });
+      if (!rows.length) return;
+      try { const { error } = await sbClient.from('quantity_ai_state').upsert(rows, { onConflict: 'project_id,unit_type,system' }); if (error) throw error; }
+      catch (e) { quantityAiRemoteOk = false; console.warn('quantity_ai_state not saved (run the SQL migration):', e.message || e); }
+    }
+    async function quantityAiRemoteLoad() {
+      if (!sbClient || LOCAL_PROJECT_MODE) return;
+      try {
+        const { data, error } = await sbClient.from('quantity_ai_state').select('unit_type,system,state,draft,verified,updated_at').eq('project_id', PROJECT_ID); if (error) throw error;
+        (data || []).forEach(r => { const k = `${r.unit_type}|${r.system}`; const mine = quantityAiCache[k]; if (r.state && Object.keys(r.state).length && (!mine || String(r.state.at || '') > String(mine.at || ''))) quantityAiCache[k] = { ...r.state, verified: r.verified }; if (Array.isArray(r.draft) && !quantityChecklistDrafts[k]) quantityChecklistDrafts[k] = r.draft; });
+        quantityRefreshTabStatus();
+      } catch (e) { quantityAiRemoteOk = false; }
     }
     // Tab colour: green = checked and saved, yellow = pending (counted / edited but not verified), gray = nothing yet.
     function quantityTabState(type, sys, template) {
