@@ -2961,6 +2961,12 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityPlanLinesFrom(markers, system) {
       const by = new Map(); markers.filter(m => m.on !== false).forEach(m => by.set(m.cat, (by.get(m.cat) || 0) + 1));
       const order = quantityAiCatalog(system); const rank = k => { const x = order.indexOf(k); return x < 0 ? 999 : x; };
+      // Trim-Out gang plates follow the Rough-In gang boxes of the same model (a double-gang box takes a double-gang plate).
+      if (system === 'Trim-Out') {
+        const ri = quantityStore().templates?.[quantityChecklistTemplateType]?.checklist; const gang = { '2': 'DOUBLE GANG COVER PLATE', '3': '3-GANG COVER PLATE', '4': '4-GANG COVER PLATE' };
+        const fromRi = {}; (Array.isArray(ri) ? ri : []).forEach(l => { const n = Number(l?.takeoff) || 0; const d = String(l?.description || '').toUpperCase(); const g = /DOUBLE\W*GANG/.test(d) ? '2' : /\b3\W*GANG/.test(d) ? '3' : /\b4\W*GANG/.test(d) ? '4' : ''; if (g && n > 0) fromRi[gang[g]] = (fromRi[gang[g]] || 0) + n; });
+        if (Object.keys(fromRi).length) { by.forEach((_, k) => { if (/GANG COVER PLATE/i.test(k)) by.delete(k); }); Object.entries(fromRi).forEach(([k, n]) => by.set(k, n)); }
+      }
       return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]).map(([description, takeoff]) => ({ description, takeoff }));
     }
     async function quantityAiCountCheck() {
