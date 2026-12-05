@@ -2797,7 +2797,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         FLOOR: [703, 755], BAL: [145, 757, 250, 110]
       }
     };
-    const WIRING3D_PLAN = {};
+    const WIRING3D_PLAN = {}; let WIRING3D_CUR = null;
     async function wiring3dLoadPlan(type) {
       if (WIRING3D_PLAN[type]) return WIRING3D_PLAN[type]; delete WIRING3D_PLAN[type];
       const template = (quantityStore().templates || {})[type], d = template && quantityModelSystemDrawing(template, 'Rough-In'); if (!d) return null;
@@ -2814,7 +2814,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           const scan = (get, N, M, vert) => { const raw = []; for (let a = 0; a < N; a++) { let s = -1, last = -1; for (let b = 0; b <= M; b++) { const on = b < M && get(a, b); if (on) { if (s < 0) s = b; last = b; } else if (s >= 0 && (b - last > GAP || b === M)) { if (last - s >= MIN) raw.push([a, s, last]); s = -1; } } }
             const used = new Array(raw.length).fill(false); for (let i = 0; i < raw.length; i++) { if (used[i]) continue; let [a, s, e] = raw[i], sa = a, n = 1; used[i] = true; for (let j = i + 1; j < raw.length; j++) { if (used[j]) continue; const r = raw[j]; if (r[0] - a > 4) break; if (r[1] <= e && r[2] >= s) { a = r[0]; s = Math.min(s, r[1]); e = Math.max(e, r[2]); sa += r[0]; n++; used[j] = true; } } segs.push({ v: vert, c: sa / n, s, e }); } };
           scan((y, x) => dark[y * W + x], H, W, false); scan((x, y) => dark[y * W + x], W, H, true);
-          return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs });
+          const sm = document.createElement('canvas'); sm.width = 1400; sm.height = Math.round(1400 * H / W); sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height); return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs, img: sm.toDataURL('image/jpeg', .7) });
         } finally { try { pdf.destroy(); } catch (_) {} }
       } catch (e) { console.warn('plan read failed', e); return null; }
     }
@@ -2826,7 +2826,46 @@ Object.assign(APP_TRANSLATIONS.en, {
         M.sort((a, b) => a.c - b.c); const R = []; M.forEach(m => { const t = R.find(r => Math.abs(r.c - m.c) < pxf * .3 && m.s <= r.e + 4 && m.e >= r.s - 4); if (t) { t.s = Math.min(t.s, m.s); t.e = Math.max(t.e, m.e); } else R.push({ ...m }); });
         R.forEach(r => { if ((r.e - r.s) / pxf >= 3) out.push(r); });
       });
-      return out;
+      const tol = pxf * .8, touch = (r, e) => out.some(o => o.v !== r.v && (r.v ? (Math.abs(o.c - e) < tol && r.c >= o.s - tol && r.c <= o.e + tol) : (Math.abs(o.c - e) < tol && r.c >= o.s - tol && r.c <= o.e + tol)));
+      return out.filter(r => (r.e - r.s) / pxf >= 6 || touch(r, r.s) || touch(r, r.e));
+    }
+    function wiring3dWallEditor(type, M, sv, done) {
+      const P = WIRING3D_PLAN[type]; if (!P) return;
+      const ppf = M.ppf, pxf = P.W / (P.wpt / ppf), mk = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).filter(m => m.on !== false);
+      let walls = (Array.isArray(sv.walls) ? sv.walls : wiring3dWalls(P, ppf)).map(w => ({ ...w })), hist = [], mode = 'del', pend = null;
+      const xs = mk.map(m => m.x * P.W), ys = mk.map(m => m.y * P.H), pad = .1 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      const vx = Math.max(0, Math.min(...xs) - pad), vy = Math.max(0, Math.min(...ys) - pad), vw = Math.min(P.W, Math.max(...xs) + pad) - vx, vh = Math.min(P.H, Math.max(...ys) + pad) - vy;
+      const ov = document.createElement('div'); ov.className = 'quantity-modal-overlay'; ov.style.cssText = 'display:flex;z-index:10095 !important;';
+      ov.innerHTML = `<div class="quantity-modal-card" style="max-width:1000px;width:96vw;max-height:95vh;overflow:auto;background:#fff;"><div class="quantity-modal-header"><div><h3>${wiring3dEsc(type)} · Edit walls</h3><p>Walls were detected from the plan. Fix them once and the 3D uses your version.</p></div><button class="btn btn-secondary" id="w3eX" aria-label="Close">✕</button></div>
+        <div style="padding:10px 16px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;" id="w3eBar"></div>
+        <div style="padding:0 16px 8px;"><canvas id="w3eCv" style="width:100%;border:1px solid #CBD5E1;border-radius:8px;cursor:crosshair;background:#fff;touch-action:none;"></canvas></div>
+        <div style="padding:0 16px 14px;display:flex;gap:8px;justify-content:flex-end;"><span id="w3eMsg" style="margin-right:auto;font-size:12px;color:#475569;"></span><button class="btn btn-secondary" id="w3eReset">Reset to detected</button><button class="btn btn-primary" id="w3eSave">Save walls</button></div></div>`;
+      document.body.appendChild(ov);
+      const cv = ov.querySelector('#w3eCv'), W = 1000, Hh = Math.round(1000 * vh / vw); cv.width = W; cv.height = Hh; const g = cv.getContext('2d'), k = W / vw;
+      const img = new Image(); img.src = P.img; const redraw = () => {
+        g.clearRect(0, 0, W, Hh); g.globalAlpha = .55; try { g.drawImage(img, vx / P.W * img.naturalWidth, vy / P.H * img.naturalHeight, vw / P.W * img.naturalWidth, vh / P.H * img.naturalHeight, 0, 0, W, Hh); } catch (_) {} g.globalAlpha = 1;
+        walls.forEach(w => { g.strokeStyle = w.v ? '#dc2626' : '#2563eb'; g.lineWidth = 4; g.beginPath(); if (w.v) { g.moveTo((w.c - vx) * k, (w.s - vy) * k); g.lineTo((w.c - vx) * k, (w.e - vy) * k); } else { g.moveTo((w.s - vx) * k, (w.c - vy) * k); g.lineTo((w.e - vx) * k, (w.c - vy) * k); } g.stroke(); });
+        g.fillStyle = '#16a34a'; mk.forEach(m => { g.beginPath(); g.arc((m.x * P.W - vx) * k, (m.y * P.H - vy) * k, 4, 0, 7); g.fill(); });
+        if (pend) { g.fillStyle = '#f59e0b'; g.beginPath(); g.arc((pend.x - vx) * k, (pend.y - vy) * k, 6, 0, 7); g.fill(); }
+        ov.querySelector('#w3eMsg').textContent = walls.length + ' walls' + (pend ? ' · now click the second point' : '');
+      }; img.onload = redraw; redraw();
+      const bar = ov.querySelector('#w3eBar'); const modes = [['del', 'Delete wall'], ['add', 'Add wall (2 clicks)'], ['gap', 'Door / opening (2 clicks on a wall)']];
+      const paintBar = () => { bar.innerHTML = modes.map(([m, l]) => `<button type="button" class="btn ${mode === m ? 'btn-primary' : 'btn-secondary'}" data-m="${m}" style="font-size:11px;padding:3px 9px;">${l}</button>`).join('') + '<button type="button" class="btn btn-secondary" id="w3eUndo" style="font-size:11px;padding:3px 9px;">Undo</button>'; bar.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { mode = b.dataset.m; pend = null; paintBar(); redraw(); }); bar.querySelector('#w3eUndo').onclick = () => { if (hist.length) { walls = hist.pop(); redraw(); } }; }; paintBar();
+      const pt = e => { const r = cv.getBoundingClientRect(); return { x: vx + (e.clientX - r.left) / r.width * vw, y: vy + (e.clientY - r.top) / r.height * vh }; };
+      const dist = (w, p) => w.v ? (p.y < w.s ? Math.hypot(p.x - w.c, p.y - w.s) : p.y > w.e ? Math.hypot(p.x - w.c, p.y - w.e) : Math.abs(p.x - w.c)) : (p.x < w.s ? Math.hypot(p.x - w.s, p.y - w.c) : p.x > w.e ? Math.hypot(p.x - w.e, p.y - w.c) : Math.abs(p.y - w.c));
+      const near = p => { let b = null, bd = 18 / k * 1.0 + 6; walls.forEach(w => { const d = dist(w, p); if (d < bd) { bd = d; b = w; } }); return b; };
+      cv.onclick = e => {
+        const p = pt(e);
+        if (mode === 'del') { const w = near(p); if (w) { hist.push(walls.map(x => ({ ...x }))); walls = walls.filter(x => x !== w); redraw(); } return; }
+        if (!pend) { pend = p; redraw(); return; }
+        const a = pend, b = p; pend = null; hist.push(walls.map(x => ({ ...x })));
+        if (mode === 'add') { const hz = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y); const same = walls.find(w => w.v === !hz && Math.abs(w.c - (hz ? a.y : a.x)) < 12); const c = same ? same.c : (hz ? (a.y + b.y) / 2 : (a.x + b.x) / 2); walls.push(hz ? { v: false, c, s: Math.min(a.x, b.x), e: Math.max(a.x, b.x) } : { v: true, c, s: Math.min(a.y, b.y), e: Math.max(a.y, b.y) }); }
+        else { const w = near(a) || near(b); if (w) { const lo = Math.min(w.v ? a.y : a.x, w.v ? b.y : b.x), hi = Math.max(w.v ? a.y : a.x, w.v ? b.y : b.x), out = []; walls = walls.filter(x => x !== w); if (lo > w.s + 4) out.push({ ...w, e: lo }); if (hi < w.e - 4) out.push({ ...w, s: hi }); walls.push(...out); } }
+        redraw();
+      };
+      ov.querySelector('#w3eX').onclick = () => ov.remove();
+      ov.querySelector('#w3eReset').onclick = () => { hist.push(walls.map(x => ({ ...x }))); walls = wiring3dWalls(P, ppf).map(w => ({ ...w })); redraw(); };
+      ov.querySelector('#w3eSave').onclick = () => { sv.walls = walls; ov.remove(); done(); };
     }
     function wiring3dGenericModel(type) {
       const store = quantityStore(), tpl = (store.templates || {})[type];
@@ -2847,7 +2886,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       let pos, walls = [];
       if (PL) {
         pos = mk.map(m => [m.x * PL.wpt / ppf, m.y * PL.hpt / ppf]); const pxf = PL.W / (PL.wpt / ppf);
-        walls = wiring3dWalls(PL, ppf).map(w => w.v ? { v: 1, c: w.c / pxf, s: w.s / pxf, e: w.e / pxf } : { v: 0, c: w.c / pxf, s: w.s / pxf, e: w.e / pxf });
+        walls = (Array.isArray(sv.walls) ? sv.walls : wiring3dWalls(PL, ppf)).map(w => w.v ? { v: 1, c: w.c / pxf, s: w.s / pxf, e: w.e / pxf } : { v: 0, c: w.c / pxf, s: w.s / pxf, e: w.e / pxf });
       } else {
         const xs = mk.map(m => m.x), ys = mk.map(m => m.y), x0 = Math.min(...xs), y0 = Math.min(...ys), AR = 1.2, k = len / Math.max((Math.max(...xs) - x0) * AR, Math.max(...ys) - y0, .01);
         pos = mk.map(m => [(m.x - x0) * AR * k, (m.y - y0) * k]);
@@ -2918,7 +2957,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           <button type="button" class="btn btn-secondary" id="w3dBulkGo" style="font-size:11px;padding:3px 9px;background:#fff;">Apply to unassigned of this type</button>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-          <button type="button" class="btn btn-primary" id="w3dAuto" style="font-size:11px;padding:4px 10px;">🎯 Read circuits from the plan (AI)</button><span id="w3dAutoMsg" style="color:#475569;"></span>
+          <button type="button" class="btn btn-primary" id="w3dAuto" style="font-size:11px;padding:4px 10px;">${M.BOXES.some(b => b.a) ? '🎯 Read again for the unassigned (AI)' : '🎯 Read circuits from the plan (AI)'}</button>${M.HASP ? '<button type="button" class="btn btn-secondary" id="w3dWalls" style="font-size:11px;padding:4px 10px;background:#fff;">✏️ Edit walls</button>' : ''}<span id="w3dAutoMsg" style="color:#475569;"></span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
           <span style="color:#64748B;">New circuit</span>
@@ -2926,10 +2965,13 @@ Object.assign(APP_TRANSLATIONS.en, {
           <select id="w3dNewCab" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;">${['14/2', '12/2', '10/2', '12/3', '10/3', '8/3', '6/3'].map(c => `<option>${c}</option>`).join('')}</select>
           <button type="button" class="btn btn-secondary" id="w3dNewGo" style="font-size:11px;padding:3px 9px;background:#fff;">Add circuit</button>
         </div>
-        <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" style="border-top:1px solid #F1F5F9;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
+        <div style="margin-bottom:6px;color:#475569;">${M.OPTS.concat(['FA']).map(c => { const n = M.BOXES.filter(b => b.a === c).length; return n ? `<span style="display:inline-block;margin:0 10px 2px 0;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${M.HX[c] || '#A32D2D'};margin-right:4px;"></span>${wiring3dEsc(c)}: ${n}</span>` : ''; }).join('')}${un ? `<span style="color:#B91C1C;">· ${un} without circuit (red rows) — click a row to find the box in 3D</span>` : '<span style="color:#15803D;">· all boxes assigned</span>'}</div>
+        <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" data-id="${b.id}" style="border-top:1px solid #F1F5F9;${b.a ? '' : 'background:#FEF2F2;'}cursor:pointer;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
+      host.querySelectorAll('tr[data-id]').forEach(r => r.onclick = e => { if (e.target.tagName === 'SELECT') return; if (WIRING3D_CUR && WIRING3D_CUR.focus) WIRING3D_CUR.focus(+r.dataset.id); });
       host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
       host.querySelector('#w3dLen').onchange = e => { if (M.HASP) sv.ppf = Math.max(3, Math.min(120, Number(e.target.value) || 18)); else sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
       host.querySelector('#w3dNewGo').onclick = () => { const id = host.querySelector('#w3dNewId').value.trim(); if (!id || M.NAME[id] || id === 'FA') return; const cur = Array.isArray(sv.extra) ? sv.extra : M.DEFX; sv.extra = cur.concat([{ id, name: id, cab: host.querySelector('#w3dNewCab').value }]); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); };
+      { const wb = host.querySelector('#w3dWalls'); if (wb) wb.onclick = () => wiring3dWallEditor(type, M, sv, () => { save(); rebuild(); }); }
       host.querySelector('#w3dAuto').onclick = async () => { const msg = host.querySelector('#w3dAutoMsg'), bt = host.querySelector('#w3dAuto'); bt.disabled = true; try { const r = await wiring3dAutoAssign(type, M, sv, t => { msg.textContent = t; }); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); const m2 = host.querySelector('#w3dAutoMsg'); if (m2) m2.textContent = `${r.n} of ${r.total} boxes assigned from ${r.labels} circuit labels read${r.added ? ' · ' + r.added + ' new circuits added' : ''}. Review the rest by hand.`; } catch (e) { msg.textContent = e.message || 'Could not read the plan.'; msg.style.color = '#B91C1C'; bt.disabled = false; } };
       host.querySelector('#w3dBulkGo').onclick = () => { const cat = host.querySelector('#w3dBulkCat').value, v = host.querySelector('#w3dBulkCkt').value; if (!v) return; M.BOXES.forEach(b => { if (b.cat === cat && !sv.assign[b.id]) sv.assign[b.id] = v; }); save(); rebuild(); };
     }
@@ -2969,7 +3011,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (o.k === 'w' || o.k === 'p' || o.k === 'd') {
           let b = null, bd = 1e9;
           for (const w of M.WL) { const q = w[1] === 'v' ? +a[2] : +a[1]; if (q < w[3] - 20 || q > w[4] + 20) continue; const d = Math.abs(w[1] === 'v' ? +a[1] - w[2] : +a[2] - w[2]); if (d < bd) { bd = d; b = w; } }
-          if (bd <= 30) { const q = b[1] === 'v' ? +a[2] : +a[1]; let bi = 0, bb = 1e9; segs(b).forEach((g, i) => { const dd = q < g[0] ? g[0] - q : q > g[1] ? q - g[1] : 0; if (dd < bb) { bb = dd; bi = i; } }); o.w = b[0] + '#' + bi; if (b[1] === 'v') o.x = F(b[2] - 62); else o.y = F(b[2] - 55); }
+          if (bd <= (M.GEN ? 45 : 30)) { const q = b[1] === 'v' ? +a[2] : +a[1]; let bi = 0, bb = 1e9; segs(b).forEach((g, i) => { const dd = q < g[0] ? g[0] - q : q > g[1] ? q - g[1] : 0; if (dd < bb) { bb = dd; bi = i; } }); o.w = b[0] + '#' + bi; if (b[1] === 'v') o.x = F(b[2] - 62); else o.y = F(b[2] - 55); }
           else if (o.k !== 'd') o.off = 1;
         }
         return o;
@@ -2982,9 +3024,10 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (a.w && a.w === b.w) return ['w', dx + dy + Math.abs(a.z - b.z)];
         const za = a.k === 'p' ? PT : a.z, zb = b.k === 'p' ? PT : b.z; return ['c', Math.hypot(dx, dy) + (PL - za) + (PL - zb)];
       };
+      const chain = (N, tag) => { const E = [], left = new Set(N.map((_, i) => i)); let cur = 0; left.delete(0); while (left.size) { let best = null; left.forEach(j => { const [t, d] = cost(N[cur], N[j]); if (!best || d < best.d) best = { j, t, d }; }); if (!best || best.d > 1e8) break; E.push({ a: N[cur], b: N[best.j], t: best.t, d: best.d, g: tag }); cur = best.j; left.delete(best.j); } return E; };
       const mst = (N, tag) => { const E = [], inT = new Set([0]); while (inT.size < N.length) { let best = null; for (const i of inT) for (let j = 0; j < N.length; j++) { if (inT.has(j)) continue; const [t, d] = cost(N[i], N[j]); if (!best || d < best.d) best = { i, j, t, d }; } if (!best || best.d > 1e8) break; E.push({ a: N[best.i], b: N[best.j], t: best.t, d: best.d, g: tag }); inT.add(best.j); } return E; };
       const route = c => {
-        if (typeof c === 'string') { const N = [PAN, ...B.filter(b => b.dc === c)]; return { N, E: mst(N, 'f') }; }
+        if (typeof c === 'string') { const N = [PAN, ...B.filter(b => b.dc === c)]; return { N, E: M.GEN ? chain(N, 'f') : mst(N, 'f') }; }
         const N = [PAN, ...B.filter(b => b.c === c && b.k !== 'd' && b.k !== 'p' && b.k !== 'a' && !LIT.has(b.id))]; const E = mst(N, 'f');
         N.filter(b => M.LEG[b.id]).forEach(s => { const L = M.LEG[s.id].map(BY).filter(b => b && b.c === c); if (L.length) mst([s, ...L], 'l').forEach(e => E.push(e)); });
         if (M.THREEWAY && M.THREEWAY[2] === c) { const a = BY(M.THREEWAY[0]), b = BY(M.THREEWAY[1]); let e = E.find(e => e.g === 'f' && ((e.a === a && e.b === b) || (e.a === b && e.b === a))); if (!e) { const [t, d] = cost(a, b); e = { a, b, t, d, g: 'f' }; E.push(e); } e.g = '3'; }
@@ -2994,7 +3037,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const TC = c => String(M.CAB[c]).startsWith('12') ? '12/3' : '14/3';
       ALL.forEach(c => { R[c] = route(c); const s = { w: 0, c: 0, f: 0, th: 0, l: 0 }; R[c].E.forEach(e => { if (e.g === '3') s.th += e.d; else if (e.g === 'l') s.l += e.d; else s[e.t] += e.d; }); const nb = R[c].N.length - 1; s.n = nb; s.t = (s.w + s.c + s.f + s.th + s.l + nb * 1.33) * 1.1; ST[c] = s; GT += s.t; });
       let sel = '0'; const L = { w: 1, r: 1, k: 1, d: 1, t: 1, c: 1, l: 1 };
-      body.innerHTML = `<div id="w3dTop" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;font-size:12px;"></div><div id="w3dChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"></div><div id="w3dCv" style="position:relative;width:100%;height:460px;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;background:#F8FAFC;touch-action:none;"><div id="w3dTip" style="position:absolute;left:10px;top:10px;font-size:12px;background:#fff;border:1px solid #E2E8F0;border-radius:6px;padding:4px 8px;display:none;pointer-events:none;"></div><div style="position:absolute;right:10px;bottom:8px;font-size:11px;color:#94A3B8;pointer-events:none;">Wheel zoom to cursor · drag · arrows · double-click recenters</div></div><div id="w3dNote" style="font-size:12px;color:#64748B;margin:8px 0;"></div><div id="w3dTbl"></div>`;
+      body.innerHTML = `<div id="w3dSum" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"></div><div id="w3dTop" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;font-size:12px;"></div><div id="w3dChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"></div><div id="w3dCv" style="position:relative;width:100%;height:460px;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;background:#F8FAFC;touch-action:none;"><div id="w3dTip" style="position:absolute;left:10px;top:10px;font-size:12px;background:#fff;border:1px solid #E2E8F0;border-radius:6px;padding:4px 8px;display:none;pointer-events:none;"></div><div style="position:absolute;right:10px;bottom:8px;font-size:11px;color:#94A3B8;pointer-events:none;">Wheel zoom to cursor · drag · arrows · double-click recenters</div></div><div id="w3dNote" style="font-size:12px;color:#64748B;margin:8px 0;"></div><div id="w3dTbl"></div>`;
       const cv = body.querySelector('#w3dCv'), tip = body.querySelector('#w3dTip');
       const rd = new THREE.WebGLRenderer({ antialias: true, alpha: true }); rd.setPixelRatio(Math.min(2, devicePixelRatio)); cv.insertBefore(rd.domElement, cv.firstChild);
       const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(40, 1, .1, 500);
@@ -3028,6 +3071,16 @@ Object.assign(APP_TRANSLATIONS.en, {
         h += `<tr style="border-top:2px solid #CBD5E1;font-weight:600;"><td colspan="6" style="padding:6px 5px">${Object.entries(by).map(([k, v]) => 'NM-B ' + k + ': ' + Math.ceil(v) + ' ft').join(' · ')}</td><td style="text-align:right">${Math.ceil(GT)} ft</td></tr></table>`;
         const t = body.querySelector('#w3dTbl'); t.innerHTML = h; t.querySelectorAll('tr[data-c]').forEach(r => r.onclick = () => setSel(r.dataset.c === sel ? '0' : r.dataset.c));
       };
+      const sumBar = () => {
+        const by = {}; ALL.forEach(c => { const s = ST[c]; by[M.CAB[c]] = (by[M.CAB[c]] || 0) + s.t - s.th * 1.1; if (s.th) by[TC(c)] = (by[TC(c)] || 0) + s.th * 1.1; });
+        const card = (t, v, sub) => `<div style="flex:1;min-width:150px;border:1px solid #E2E8F0;border-radius:10px;padding:8px 12px;background:#fff;"><div style="font-size:11px;color:#64748B;">${t}</div><div style="font-size:20px;font-weight:700;color:#0F172A;">${v}</div><div style="font-size:11px;color:#64748B;">${sub}</div></div>`;
+        const nb = B.filter(b => b.k !== 'p').length, wired = ALL.reduce((n, c) => n + Math.max(0, R[c].N.length - 1), 0);
+        body.querySelector('#w3dSum').innerHTML = card('Total cable (+10% waste)', Math.ceil(GT) + ' ft', Object.entries(by).filter(e => e[1] > 0.5).map(([k, v]) => 'NM-B ' + k + ' ' + Math.ceil(v) + ' ft').join(' · ') || '—') + card('Boxes wired', wired + ' / ' + nb, 'circuits with cable: ' + ALL.filter(c => ST[c].t > 0).length + ' of ' + ALL.length) + card('Field heights', '48″ SW · 18″ RCPT', '44″ kitchen · 6′-8″ fire alarm · panel top 5′ · ceiling 9′-5″') + `<div style="display:flex;align-items:center;"><button type="button" class="btn btn-secondary" id="w3dCsv" style="font-size:12px;padding:6px 12px;background:#fff;">⬇ Export CSV</button></div>`;
+        body.querySelector('#w3dCsv').onclick = () => {
+          const rows = [['Circuit', 'Name', 'Cable', 'Boxes', 'Feed ft', 'Legs ft', '3-way ft', 'Total ft (+10%)']]; ALL.forEach(c => { const s = ST[c]; rows.push([c, M.NAME[c], M.CAB[c] + (s.th ? ' + ' + TC(c) : ''), s.n, Math.round(s.w + s.c + s.f), Math.round(s.l), Math.round(s.th), Math.ceil(s.t)]); }); rows.push([]); Object.entries(by).forEach(([k, v]) => rows.push(['NM-B ' + k, '', '', '', '', '', '', Math.ceil(v)])); rows.push(['TOTAL', '', '', '', '', '', '', Math.ceil(GT)]);
+          const csv = rows.map(r => r.map(x => '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"').join(',')).join('\n'), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'wiring-estimate-' + type + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        };
+      };
       const chips = () => {
         const el = body.querySelector('#w3dChips'); el.innerHTML = '';
         const mk = (c, t, col) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn' + (sel === String(c) ? ' btn-primary' : ' btn-secondary'); b.style.cssText = 'font-size:11px;padding:3px 9px;' + (sel === String(c) ? '' : 'background:#fff;'); b.innerHTML = (col ? `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:5px"></span>` : '') + wiring3dEsc(t); b.onclick = () => setSel(c); el.appendChild(b); };
@@ -3048,8 +3101,8 @@ Object.assign(APP_TRANSLATIONS.en, {
             else { const zf = .08 + lj * .4, pa = a.k === 'p' ? PF : a.z; pts = rounded([P(a.x, a.y, pa), P(a.x, a.y, zf), P(b.x, a.y, zf), P(b.x, b.y, zf), P(b.x, b.y, b.z)], 1.2); }
             const geo = new THREE.BufferGeometry().setFromPoints(pts);
             if (e.g === '3') { const ln = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: H('#7f77dd'), dashSize: .45, gapSize: .25 })); ln.computeLineDistances(); G.f.add(ln); }
-            else (e.g === 'l' ? G.l : G.f).add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: H(M.HX[c]) }))); }); });
-        vis(); draw2(); tbl(); chips();
+            else { const u = pts.filter((p, i) => !i || p.distanceTo(pts[i - 1]) > 1e-3); let mesh; try { mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(u, false, 'catmullrom', .1), Math.max(8, u.length * 3), .07, 5, false), new THREE.MeshBasicMaterial({ color: H(M.HX[c]) })); } catch (_) { mesh = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: H(M.HX[c]) })); } (e.g === 'l' ? G.l : G.f).add(mesh); } }); });
+        vis(); draw2(); tbl(); chips(); sumBar();
       };
       const setSel = c => { sel = String(c); build(); };
       const top = body.querySelector('#w3dTop');
@@ -3073,6 +3126,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       el.onwheel = e => { e.preventDefault(); const g0 = ground(e); S.d = Math.max(8, Math.min(140, S.d * (e.deltaY > 0 ? 1.1 : .9))); upd(); const gg = ground(e); if (g0 && gg) { S.t.x += g0.x - gg.x; S.t.z += g0.z - gg.z; } upd(); draw2(); };
       el.ondblclick = () => { S.t = C0(); upd(); draw2(); };
       el.tabIndex = 0; el.onkeydown = e => { const k = e.key; if (k.startsWith('Arrow')) { e.preventDefault(); pan(k === 'ArrowLeft' ? -20 : k === 'ArrowRight' ? 20 : 0, k === 'ArrowUp' ? -20 : k === 'ArrowDown' ? 20 : 0); upd(); draw2(); } };
+      M.focus = id => { const b = BY(id); if (!b) return; S.t = P(b.x, b.y, b.z); S.d = Math.min(S.d, 26); if (M._ring) sc.remove(M._ring); const r = new THREE.Mesh(new THREE.RingGeometry(.7, .95, 28), new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: 2, depthTest: false })); r.position.copy(P(b.x, b.y, b.z)); r.rotation.x = -Math.PI / 2; sc.add(r); M._ring = r; upd(); draw2(); };
+      WIRING3D_CUR = M;
       upd(); build(); rs();
     }
     // ---- AI count check -------------------------------------------------
