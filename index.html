@@ -2809,6 +2809,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         const nm = d.replace(/^.*?CKT\s*#?\s*\S+\s*[—–-]\s*/i, '').split(/\s[—–-]\s/)[0], c1 = d.match(/NM-B\s*(\d+\/\d)/i), c2 = d.match(/(\d)#(\d+)/);
         M.DD.push(id); M.NAME[id] = nm; M.CAB[id] = c1 ? c1[1] : c2 ? c2[2] + '/' + c2[1] : '12/2'; M.HX[id] = PAL[(M.DD.length - 1) % PAL.length]; M.OPTS.push(id);
       });
+      M.DEFX = M.DD.length ? [] : [{ id: 'RCPT', name: 'Receptacles', cab: '12/2' }, { id: 'LTG', name: 'Lights and switches', cab: '14/2' }, { id: 'DED', name: 'Dedicated appliances', cab: '10/3' }];
+      const extra = Array.isArray(sv.extra) ? sv.extra : M.DEFX;
+      extra.forEach(e => { if (M.NAME[e.id]) return; M.DD.push(e.id); M.NAME[e.id] = e.name || e.id; M.CAB[e.id] = e.cab || '12/2'; M.HX[e.id] = PAL[(M.DD.length - 1) % PAL.length]; M.OPTS.push(e.id); });
       const xs = mk.map(m => m.x), ys = mk.map(m => m.y), x0 = Math.min(...xs), y0 = Math.min(...ys);
       const sp = Math.max((Math.max(...xs) - x0) * AR, Math.max(...ys) - y0, .01), k = len / sp;
       let wf = 0, hf = 0, hasP = false; const src = [];
@@ -2844,9 +2847,16 @@ Object.assign(APP_TRANSLATIONS.en, {
           <select id="w3dBulkCkt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${opts('')}</select>
           <button type="button" class="btn btn-secondary" id="w3dBulkGo" style="font-size:11px;padding:3px 9px;background:#fff;">Apply to unassigned of this type</button>
         </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+          <span style="color:#64748B;">New circuit</span>
+          <input id="w3dNewId" placeholder="Name / No." style="width:90px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;">
+          <select id="w3dNewCab" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;">${['14/2', '12/2', '10/2', '12/3', '10/3', '8/3', '6/3'].map(c => `<option>${c}</option>`).join('')}</select>
+          <button type="button" class="btn btn-secondary" id="w3dNewGo" style="font-size:11px;padding:3px 9px;background:#fff;">Add circuit</button>
+        </div>
         <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" style="border-top:1px solid #F1F5F9;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
       host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
       host.querySelector('#w3dLen').onchange = e => { sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
+      host.querySelector('#w3dNewGo').onclick = () => { const id = host.querySelector('#w3dNewId').value.trim(); if (!id || M.NAME[id] || id === 'FA') return; const cur = Array.isArray(sv.extra) ? sv.extra : M.DEFX; sv.extra = cur.concat([{ id, name: id, cab: host.querySelector('#w3dNewCab').value }]); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); };
       host.querySelector('#w3dBulkGo').onclick = () => { const cat = host.querySelector('#w3dBulkCat').value, v = host.querySelector('#w3dBulkCkt').value; if (!v) return; M.BOXES.forEach(b => { if (b.cat === cat && !sv.assign[b.id]) sv.assign[b.id] = v; }); save(); rebuild(); };
     }
     function wiring3dEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
