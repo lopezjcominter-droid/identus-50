@@ -2797,19 +2797,78 @@ Object.assign(APP_TRANSLATIONS.en, {
         FLOOR: [703, 755], BAL: [145, 757, 250, 110]
       }
     };
+    function wiring3dGenericModel(type) {
+      const store = quantityStore(), tpl = (store.templates || {})[type];
+      const mk = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false);
+      if (!tpl || !mk.length) return null;
+      const sv = tpl.wiring3d || {}, asg = sv.assign || {}, len = Number(sv.len) > 5 ? Number(sv.len) : 28, AR = 1.2;
+      const PAL = ['#e24b4a', '#ef9f27', '#1d9e75', '#7f77dd', '#378add', '#d4537e', '#639922', '#993C1D', '#534AB7', '#0F6E56', '#185FA5', '#BA7517', '#993556', '#5F5E5A'];
+      const M = { GEN: true, CK: [], DD: [], CAB: {}, NAME: {}, HX: { 0: '#888780', FA: '#A32D2D' }, SW: {}, SWN: {}, LEG: {}, WL: [], OPEN: {}, ROOMS: [], HT: [], DCB: {}, ISL: { x1: 62, x2: 62, y1: 55, y2: 55 }, BAL: [0, 0, 0, 0], len, OPTS: [], CATS: {} };
+      quantityModelSystemChecklist(tpl, 'Wiring').forEach(r => {
+        const d = String(r.description || ''), m = d.match(/CKT\s*#?\s*(\S+)/i); if (!m || M.NAME[m[1]]) return; const id = m[1];
+        const nm = d.replace(/^.*?CKT\s*#?\s*\S+\s*[—–-]\s*/i, '').split(/\s[—–-]\s/)[0], c1 = d.match(/NM-B\s*(\d+\/\d)/i), c2 = d.match(/(\d)#(\d+)/);
+        M.DD.push(id); M.NAME[id] = nm; M.CAB[id] = c1 ? c1[1] : c2 ? c2[2] + '/' + c2[1] : '12/2'; M.HX[id] = PAL[(M.DD.length - 1) % PAL.length]; M.OPTS.push(id);
+      });
+      const xs = mk.map(m => m.x), ys = mk.map(m => m.y), x0 = Math.min(...xs), y0 = Math.min(...ys);
+      const sp = Math.max((Math.max(...xs) - x0) * AR, Math.max(...ys) - y0, .01), k = len / sp;
+      let wf = 0, hf = 0, hasP = false; const src = [];
+      mk.forEach(m => {
+        const fx = (m.x - x0) * AR * k + 2, fy = (m.y - y0) * k + 2; wf = Math.max(wf, fx); hf = Math.max(hf, fy);
+        const cat = String(m.cat || ''), a = asg[m.id], id = m.id;
+        let t, kd;
+        if (!hasP && /LOADCENTER|PANEL/i.test(cat)) { t = 'PANEL'; kd = 'p'; hasP = true; }
+        else if (/ROUND|PANCAKE|FAN|FIXTURE|LIGHT/i.test(cat)) { t = 'LF'; kd = 'c'; }
+        else { kd = 'u'; t = a && /LIGHT/i.test(M.NAME[a] || '') ? 'SW' : /GFCI/i.test(cat) ? 'GFCI' : 'DUPLEX'; if (/GFCI/i.test(cat)) M.HT.push(id); }
+        if (a === 'FA') { t = 'SMOKE'; kd = 'd'; }
+        if (a && kd !== 'p') M.DCB[id] = a;
+        M.CATS[cat] = (M.CATS[cat] || 0) + 1;
+        src.push([id, Math.round(62 + fx * 27.5), Math.round(55 + fy * 27.5), t, 0, kd].join(','));
+      });
+      if (!hasP) return { ERR: 'No panel (load center) in the Rough-In count for ' + type + '.' };
+      M.SRC = src.join(';'); M.FLOOR = [(wf + 2) * 27.5, (hf + 2) * 27.5]; M.C = [(wf + 2) / 2, (hf + 2) / 2];
+      M.BOXES = mk.map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
+      return M;
+    }
+    function wiring3dAssignPanel(type, host, rebuild) {
+      const store = quantityStore(), M = wiring3dGenericModel(type); if (!M || M.ERR) { host.innerHTML = ''; return; }
+      const tpl = store.templates[type], sv = tpl.wiring3d || (tpl.wiring3d = { len: M.len, assign: {} }); sv.assign = sv.assign || {};
+      const save = () => { tpl.wiring3d = sv; quantitySave(store); };
+      const opts = sel => '<option value="">— not wired —</option>' + M.OPTS.map(c => `<option value="${wiring3dEsc(c)}"${sel === c ? ' selected' : ''}>${wiring3dEsc(c)} · ${wiring3dEsc(M.NAME[c])}</option>`).join('') + `<option value="FA"${sel === 'FA' ? ' selected' : ''}>FA · Fire alarm (low voltage)</option>`;
+      const un = M.BOXES.filter(b => !b.a).length;
+      host.innerHTML = `<div style="margin-top:12px;border:1px solid #E2E8F0;border-radius:10px;padding:10px;background:#fff;font-size:12px;">
+        <div style="font-weight:600;margin-bottom:6px;">Assign each box to its circuit <span style="font-weight:400;color:#64748B;">(${M.BOXES.length - un} of ${M.BOXES.length} assigned · click a box in the 3D view to find its row · saved for model ${wiring3dEsc(type)})</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+          <label>Long side of the unit (ft) <input id="w3dLen" type="number" min="10" max="120" step="1" value="${M.len}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>
+          <span style="color:#CBD5E1">|</span>
+          <select id="w3dBulkCat" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${Object.entries(M.CATS).map(([c, n]) => `<option value="${wiring3dEsc(c)}">${wiring3dEsc(c.slice(0, 38))} (${n})</option>`).join('')}</select>
+          <select id="w3dBulkCkt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${opts('')}</select>
+          <button type="button" class="btn btn-secondary" id="w3dBulkGo" style="font-size:11px;padding:3px 9px;background:#fff;">Apply to unassigned of this type</button>
+        </div>
+        <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" style="border-top:1px solid #F1F5F9;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
+      host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
+      host.querySelector('#w3dLen').onchange = e => { sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
+      host.querySelector('#w3dBulkGo').onclick = () => { const cat = host.querySelector('#w3dBulkCat').value, v = host.querySelector('#w3dBulkCkt').value; if (!v) return; M.BOXES.forEach(b => { if (b.cat === cat && !sv.assign[b.id]) sv.assign[b.id] = v; }); save(); rebuild(); };
+    }
     function wiring3dEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
     function wiring3dClose() { const m = document.getElementById('quantityWiring3dModal'); if (m) { if (m._ro) m._ro.disconnect(); m.remove(); } }
     function wiring3dOpen(type) {
       type = String(type || quantityChecklistTemplateType || '').toUpperCase();
       wiring3dClose();
-      const M = WIRING3D_MODELS[type];
+      let M = WIRING3D_MODELS[type] || wiring3dGenericModel(type);
       const modal = document.createElement('div');
       modal.id = 'quantityWiring3dModal'; modal.className = 'quantity-modal-overlay'; modal.style.cssText = 'display:flex;z-index:10090 !important;';
-      modal.innerHTML = `<div class="quantity-modal-card" style="max-width:1100px;width:96vw;max-height:94vh;overflow:auto;background:#fff;"><div class="quantity-modal-header"><div><h3>${wiring3dEsc(type)} · Wiring 3D estimate</h3><p>Walls from the architectural plan, boxes from the Rough-In count. Estimate only: review before using.</p></div><button class="btn btn-secondary" onclick="wiring3dClose()" aria-label="Close">✕</button></div><div id="w3dBody" style="padding:12px 14px;"></div></div>`;
+      modal.innerHTML = `<div class="quantity-modal-card" style="max-width:1100px;width:96vw;max-height:94vh;overflow:auto;background:#fff;"><div class="quantity-modal-header"><div><h3>${wiring3dEsc(type)} · Wiring 3D estimate</h3><p>Boxes from the Rough-In count. Estimate only: review before using.</p></div><button class="btn btn-secondary" onclick="wiring3dClose()" aria-label="Close">✕</button></div><div id="w3dBody" style="padding:12px 16px;"></div><div id="w3dAssign" style="padding:0 16px 14px;"></div></div>`;
       document.body.appendChild(modal);
       const body = modal.querySelector('#w3dBody');
-      if (!M) { body.innerHTML = `<div style="padding:18px;color:#475569;font-size:13px;">No wiring model for <strong>${wiring3dEsc(type)}</strong> yet. Models are built from the unit's architectural and electrical sheets (A1 is ready).</div>`; return; }
-      const load = () => wiring3dBuild(body, M, type);
+      if (!M || M.ERR) { body.innerHTML = `<div style="padding:18px;color:#475569;font-size:13px;">${M && M.ERR ? wiring3dEsc(M.ERR) : 'No Rough-In count for <strong>' + wiring3dEsc(type) + '</strong> yet. Upload the model drawing and run the AI count first.'}</div>`; return; }
+      const load = () => {
+        wiring3dBuild(body, M, type);
+        if (!M.GEN) return;
+        const host = modal.querySelector('#w3dAssign');
+        const rebuild = () => { if (modal._ro) modal._ro.disconnect(); const M2 = wiring3dGenericModel(type); wiring3dBuild(body, M2, type); hook(M2); };
+        const hook = M2 => { M2.onPick = id => { const r = host.querySelector('#w3dRow' + id); if (r) { r.scrollIntoView({ block: 'center' }); r.style.background = '#FEF9C3'; setTimeout(() => { r.style.background = ''; }, 1600); } }; M2.note = true; };
+        hook(M); wiring3dAssignPanel(type, host, rebuild);
+      };
       if (window.THREE) return load();
       const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'; s.onload = load; s.onerror = () => { body.innerHTML = '<div style="padding:18px;color:#B91C1C;font-size:13px;">Could not load the 3D library. Check the connection and try again.</div>'; }; document.head.appendChild(s);
     }
@@ -2854,7 +2913,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const rd = new THREE.WebGLRenderer({ antialias: true, alpha: true }); rd.setPixelRatio(Math.min(2, devicePixelRatio)); cv.insertBefore(rd.domElement, cv.firstChild);
       const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(40, 1, .1, 500);
       const P = (x, y, z) => new THREE.Vector3(x, z, y), H = c => new THREE.Color(c);
-      const S = { az: 28, el: 52, d: 58, t: P(13.5, 13.5, 2) }; let mode = 'rot';
+      const C0 = () => M.C ? P(M.C[0], M.C[1], 2) : P(13.5, 13.5, 2); const S = { az: 28, el: 52, d: 58, t: C0() }; let mode = 'rot';
       const upd = () => { const a = S.az * Math.PI / 180, e = S.el * Math.PI / 180; cam.position.set(S.t.x + S.d * Math.sin(a) * Math.cos(e), S.t.y + S.d * Math.sin(e), S.t.z + S.d * Math.cos(a) * Math.cos(e)); cam.lookAt(S.t); };
       const draw2 = () => rd.render(sc, cam);
       const rs = () => { const w = cv.clientWidth, hh = cv.clientHeight; if (!w) return; rd.setSize(w, hh); cam.aspect = w / hh; cam.updateProjectionMatrix(); draw2(); };
@@ -2865,14 +2924,14 @@ Object.assign(APP_TRANSLATIONS.en, {
       const arc = (a, b, top, bow) => { const A = P(a.x, a.y, top), Bq = P(b.x, b.y, top), m = A.clone().add(Bq).multiplyScalar(.5), d = Bq.clone().sub(A), n = new THREE.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(d.length() * bow); return [P(a.x, a.y, a.z), A, ...new THREE.QuadraticBezierCurve3(A, m.add(n), Bq).getPoints(26), Bq, P(b.x, b.y, b.z)]; };
       const TX = '#475569', WC = 0x64748b;
       const fl = new THREE.Mesh(new THREE.BoxGeometry(F(M.FLOOR[0]) + .4, .15, F(M.FLOOR[1]) + .4), new THREE.MeshBasicMaterial({ color: 0xf1efe8 })); fl.position.set(F(M.FLOOR[0]) / 2, -.08, F(M.FLOOR[1]) / 2); G.r.add(fl);
-      const bal = new THREE.Mesh(new THREE.BoxGeometry(F(M.BAL[2]), .1, F(M.BAL[3])), new THREE.MeshBasicMaterial({ color: 0xe3e1d8 })); bal.position.set(F(M.BAL[0] - 62) + F(M.BAL[2]) / 2, -.1, F(M.BAL[1] - 55) + F(M.BAL[3]) / 2); G.r.add(bal);
+      const bal = M.GEN ? new THREE.Group() : new THREE.Mesh(new THREE.BoxGeometry(F(M.BAL[2]), .1, F(M.BAL[3])), new THREE.MeshBasicMaterial({ color: 0xe3e1d8 })); if (!M.GEN) bal.position.set(F(M.BAL[0] - 62) + F(M.BAL[2]) / 2, -.1, F(M.BAL[1] - 55) + F(M.BAL[3]) / 2); G.r.add(bal);
       M.ROOMS.forEach(r => G.r.add(lab(r[0], F(r[1] - 62), F(r[2] - 55), .2, 1.1, TX)));
       const wallBox = (x1, y1, x2, y2) => { const Ln = Math.hypot(x2 - x1, y2 - y1); const m = new THREE.Mesh(new THREE.BoxGeometry(Ln, WH, .5), new THREE.MeshBasicMaterial({ color: WC, transparent: true, opacity: .2, depthWrite: false })); m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: WC }))); m.position.set((x1 + x2) / 2, WH / 2, (y1 + y2) / 2); m.rotation.y = -Math.atan2(y2 - y1, x2 - x1); G.w.add(m); };
       for (const w of M.WL) { const v = w[1] === 'v'; segs(w).forEach(s => { const a = F(s[0] - (v ? 55 : 62)), b = F(s[1] - (v ? 55 : 62)), p = F(w[2] - (v ? 62 : 55)); v ? wallBox(p, a, p, b) : wallBox(a, p, b, p); });
         (M.OPEN[w[0]] || []).forEach(o => { const a = F(o[0] - (v ? 55 : 62)), b = F(o[1] - (v ? 55 : 62)), p = F(w[2] - (v ? 62 : 55)); const m = new THREE.Mesh(new THREE.PlaneGeometry(b - a, 6.7), new THREE.MeshBasicMaterial({ color: 0xe24b4a, transparent: true, opacity: .14, side: 2, depthWrite: false })); m.position.set(v ? p : (a + b) / 2, 3.35, v ? (a + b) / 2 : p); if (v) m.rotation.y = Math.PI / 2; G.w.add(m); }); }
       const blk = (x1, y1, x2, y2, h, col, op) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x2 - x1, h, y2 - y1), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op })); m.position.set((x1 + x2) / 2, h / 2, (y1 + y2) / 2); m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0xba7517 }))); G.k.add(m); };
-      blk(.3, 0, 2.3, F(470 - 55), 3, 0xfac775, .35); blk(0, .3, F(365 - 62), 2.3, 3, 0xfac775, .35);
-      blk(F(M.ISL.x1 - 62), F(M.ISL.y1 - 55), F(M.ISL.x2 - 62), F(M.ISL.y2 - 55), 3, 0xef9f27, .4);
+      if (!M.GEN) { blk(.3, 0, 2.3, F(470 - 55), 3, 0xfac775, .35); blk(0, .3, F(365 - 62), 2.3, 3, 0xfac775, .35);
+      blk(F(M.ISL.x1 - 62), F(M.ISL.y1 - 55), F(M.ISL.x2 - 62), F(M.ISL.y2 - 55), 3, 0xef9f27, .4); }
       const joist = []; for (let x = 1; x < 26; x += 1.33) joist.push(P(x, 0, PL + .2), P(x, 29, PL + .2));
       G.c.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(joist), new THREE.LineBasicMaterial({ color: 0x888780, transparent: true, opacity: .18 })));
       const ms = [], key = b => String(b.dc || b.c);
@@ -2915,7 +2974,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const g2 = grp(); const mb = btn(g2, 'Rotate', () => { mode = mode === 'rot' ? 'pan' : 'rot'; mb.textContent = mode === 'rot' ? 'Rotate' : 'Move'; });
       const g3 = grp(); [['Walls', 'w'], ['Rooms', 'r'], ['Cabinets', 'k'], ['Devices', 'd'], ['Labels', 't'], ['Legs', 'l'], ['Joists', 'c']].forEach(([n, k]) => btn(g3, n, b => { L[k] = !L[k]; b.style.opacity = L[k] ? 1 : .45; vis(); draw2(); }));
       const off = B.filter(b => b.off).length;
-      body.querySelector('#w3dNote').textContent = 'Each circuit is its own NM-B cable (no conduit). In-wall runs go horizontal then vertical inside the wall; ceiling runs go free-angle; the island is fed along the floor. Dedicated circuits 1/3, 5/7, 9, 10, 11/13, 15/17 are included; 19/21 outdoor unit is not on the unit plan. Fire alarm (FA) is low voltage and not counted. ' + off + ' box(es) off a mapped wall. Estimate: includes 8 in slack per box end and 10% waste.';
+      body.querySelector('#w3dNote').textContent = M.GEN ? 'Approximate: no walls are modelled for this model. Runs are free-angle with vertical drops from the ceiling; boxes not assigned to a circuit are left out. Scale comes from the long side you enter below. Set the circuit of every box to refine the lengths.' : 'Each circuit is its own NM-B cable (no conduit). In-wall runs go horizontal then vertical inside the wall; ceiling runs go free-angle; the island is fed along the floor. Dedicated circuits 1/3, 5/7, 9, 10, 11/13, 15/17 are included; 19/21 outdoor unit is not on the unit plan. Fire alarm (FA) is low voltage and not counted. ' + off + ' box(es) off a mapped wall. Estimate: includes 8 in slack per box end and 10% waste.';
       let dn = null; const el = rd.domElement;
       const ray = e => { const r = el.getBoundingClientRect(), rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), cam); return rc; };
       const ground = e => { const pt = new THREE.Vector3(); return ray(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -S.t.y), pt) ? pt : null; };
@@ -2924,8 +2983,9 @@ Object.assign(APP_TRANSLATIONS.en, {
       el.onpointerup = () => { dn = null; };
       el.onpointermove = e => { if (dn) { const dx = e.clientX - dn[0], dy = e.clientY - dn[1]; dn[0] = e.clientX; dn[1] = e.clientY; if (mode === 'rot' && dn[2] === 0) { S.az -= dx * .4; S.el = Math.max(4, Math.min(89, S.el + dy * .4)); } else pan(dx, dy); upd(); draw2(); return; }
         const h = ray(e).intersectObjects(ms)[0]; if (h) { const b = h.object.userData; tip.style.display = 'block'; tip.textContent = '#' + b.id + ' ' + b.t + ' · ' + (b.dc === 'FA' ? 'fire alarm, low voltage' : 'ckt ' + (b.dc || b.c || 'panel')) + ' · ' + Math.round(b.z * 12) + ' in AFF' + (M.SW[b.id] ? ' · switches: ' + M.SW[b.id] : '') + (M.LEG[b.id] ? ' · controls: ' + M.LEG[b.id].join(', ') : '') + (b.off ? ' · off wall' : ''); } else tip.style.display = 'none'; };
+      el.onclick = e => { if (!M.onPick) return; const h = ray(e).intersectObjects(ms)[0]; if (h) M.onPick(h.object.userData.id); };
       el.onwheel = e => { e.preventDefault(); const g0 = ground(e); S.d = Math.max(8, Math.min(140, S.d * (e.deltaY > 0 ? 1.1 : .9))); upd(); const gg = ground(e); if (g0 && gg) { S.t.x += g0.x - gg.x; S.t.z += g0.z - gg.z; } upd(); draw2(); };
-      el.ondblclick = () => { S.t = P(13.5, 13.5, 2); upd(); draw2(); };
+      el.ondblclick = () => { S.t = C0(); upd(); draw2(); };
       el.tabIndex = 0; el.onkeydown = e => { const k = e.key; if (k.startsWith('Arrow')) { e.preventDefault(); pan(k === 'ArrowLeft' ? -20 : k === 'ArrowRight' ? 20 : 0, k === 'ArrowUp' ? -20 : k === 'ArrowDown' ? 20 : 0); upd(); draw2(); } };
       upd(); build(); rs();
     }
