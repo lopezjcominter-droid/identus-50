@@ -2797,6 +2797,37 @@ Object.assign(APP_TRANSLATIONS.en, {
         FLOOR: [703, 755], BAL: [145, 757, 250, 110]
       }
     };
+    const WIRING3D_PLAN = {};
+    async function wiring3dLoadPlan(type) {
+      if (WIRING3D_PLAN[type]) return WIRING3D_PLAN[type];
+      const template = (quantityStore().templates || {})[type], d = template && quantityModelSystemDrawing(template, 'Rough-In'); if (!d) return null;
+      try {
+        const url = quantityResolveDrawingUrl(d.dataUrl, d.storagePath) || await quantityStoragePreviewUrl(d.storagePath || d.storage_path);
+        const blob = await (await fetch(url)).blob(), pdfjs = await quantityEnsurePdfJs(), pdf = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
+        try {
+          const page = await pdf.getPage(1), v0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 2600 / v0.width });
+          const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height); const ctx = cv.getContext('2d', { willReadFrequently: true });
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp }).promise;
+          const W = cv.width, H = cv.height, im = ctx.getImageData(0, 0, W, H).data, dark = new Uint8Array(W * H);
+          for (let i = 0; i < W * H; i++) dark[i] = (im[i * 4] + im[i * 4 + 1] + im[i * 4 + 2]) / 3 < 225 ? 1 : 0;
+          const segs = [], MIN = 100, GAP = 4;
+          const scan = (get, N, M, vert) => { const raw = []; for (let a = 0; a < N; a++) { let s = -1, last = -1; for (let b = 0; b <= M; b++) { const on = b < M && get(a, b); if (on) { if (s < 0) s = b; last = b; } else if (s >= 0 && (b - last > GAP || b === M)) { if (last - s >= MIN) raw.push([a, s, last]); s = -1; } } }
+            const used = new Array(raw.length).fill(false); for (let i = 0; i < raw.length; i++) { if (used[i]) continue; let [a, s, e] = raw[i], sa = a, n = 1; used[i] = true; for (let j = i + 1; j < raw.length; j++) { if (used[j]) continue; const r = raw[j]; if (r[0] - a > 4) break; if (r[1] <= e && r[2] >= s) { a = r[0]; s = Math.min(s, r[1]); e = Math.max(e, r[2]); sa += r[0]; n++; used[j] = true; } } segs.push({ v: vert, c: sa / n, s, e }); } };
+          scan((y, x) => dark[y * W + x], H, W, false); scan((x, y) => dark[y * W + x], W, H, true);
+          return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs });
+        } finally { try { pdf.destroy(); } catch (_) {} }
+      } catch (e) { console.warn('plan read failed', e); return (WIRING3D_PLAN[type] = null); }
+    }
+    function wiring3dWalls(P, ppf) {
+      const pxf = P.W / (P.wpt / ppf), out = [];
+      [false, true].forEach(vert => {
+        const L = P.segs.filter(s => s.v === vert && (s.e - s.s) / pxf >= 2).sort((a, b) => a.c - b.c), used = new Set(), M = [];
+        for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const A = L[i], B = L[j], d = (B.c - A.c) / pxf; if (d > .9) break; if (d < .25) continue; const ov = Math.min(A.e, B.e) - Math.max(A.s, B.s); if (ov / pxf >= 2) { M.push({ v: vert, c: (A.c + B.c) / 2, s: Math.min(A.s, B.s), e: Math.max(A.e, B.e) }); used.add(i); used.add(j); } }
+        M.sort((a, b) => a.c - b.c); const R = []; M.forEach(m => { const t = R.find(r => Math.abs(r.c - m.c) < pxf * .3 && m.s <= r.e + 4 && m.e >= r.s - 4); if (t) { t.s = Math.min(t.s, m.s); t.e = Math.max(t.e, m.e); } else R.push({ ...m }); });
+        R.forEach(r => { if ((r.e - r.s) / pxf >= 3) out.push(r); });
+      });
+      return out;
+    }
     function wiring3dGenericModel(type) {
       const store = quantityStore(), tpl = (store.templates || {})[type];
       const mk = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false);
@@ -2812,11 +2843,19 @@ Object.assign(APP_TRANSLATIONS.en, {
       M.DEFX = M.DD.length ? [] : [{ id: 'RCPT', name: 'Receptacles', cab: '12/2' }, { id: 'LTG', name: 'Lights and switches', cab: '14/2' }, { id: 'DED', name: 'Dedicated appliances', cab: '10/3' }];
       const extra = Array.isArray(sv.extra) ? sv.extra : M.DEFX;
       extra.forEach(e => { if (M.NAME[e.id]) return; M.DD.push(e.id); M.NAME[e.id] = e.name || e.id; M.CAB[e.id] = e.cab || '12/2'; M.HX[e.id] = PAL[(M.DD.length - 1) % PAL.length]; M.OPTS.push(e.id); });
-      const xs = mk.map(m => m.x), ys = mk.map(m => m.y), x0 = Math.min(...xs), y0 = Math.min(...ys);
-      const sp = Math.max((Math.max(...xs) - x0) * AR, Math.max(...ys) - y0, .01), k = len / sp;
+      const PL = WIRING3D_PLAN[type], ppf = Number(sv.ppf) > 5 ? Number(sv.ppf) : 18; M.ppf = ppf; M.HASP = !!PL;
+      let pos, walls = [];
+      if (PL) {
+        pos = mk.map(m => [m.x * PL.wpt / ppf, m.y * PL.hpt / ppf]); const pxf = PL.W / (PL.wpt / ppf);
+        walls = wiring3dWalls(PL, ppf).map(w => w.v ? { v: 1, c: w.c / pxf, s: w.s / pxf, e: w.e / pxf } : { v: 0, c: w.c / pxf, s: w.s / pxf, e: w.e / pxf });
+      } else {
+        const xs = mk.map(m => m.x), ys = mk.map(m => m.y), x0 = Math.min(...xs), y0 = Math.min(...ys), AR = 1.2, k = len / Math.max((Math.max(...xs) - x0) * AR, Math.max(...ys) - y0, .01);
+        pos = mk.map(m => [(m.x - x0) * AR * k, (m.y - y0) * k]);
+      }
+      const ox = Math.min(...pos.map(q => q[0]), ...walls.filter(w => w.v).map(w => w.c)) - 1, oy = Math.min(...pos.map(q => q[1]), ...walls.filter(w => !w.v).map(w => w.c)) - 1;
       let wf = 0, hf = 0, hasP = false; const src = [];
-      mk.forEach(m => {
-        const fx = (m.x - x0) * AR * k + 2, fy = (m.y - y0) * k + 2; wf = Math.max(wf, fx); hf = Math.max(hf, fy);
+      mk.forEach((m, mi) => {
+        const fx = pos[mi][0] - ox, fy = pos[mi][1] - oy; wf = Math.max(wf, fx); hf = Math.max(hf, fy);
         const cat = String(m.cat || ''), a = asg[m.id], id = m.id;
         let t, kd;
         if (!hasP && /LOADCENTER|PANEL/i.test(cat)) { t = 'PANEL'; kd = 'p'; hasP = true; }
@@ -2827,8 +2866,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         M.CATS[cat] = (M.CATS[cat] || 0) + 1;
         src.push([id, Math.round(62 + fx * 27.5), Math.round(55 + fy * 27.5), t, 0, kd].join(','));
       });
+      walls.forEach((w, i) => { const c = w.v ? 62 + (w.c - ox) * 27.5 : 55 + (w.c - oy) * 27.5, a = (w.v ? 55 + (w.s - oy) * 27.5 : 62 + (w.s - ox) * 27.5), b = (w.v ? 55 + (w.e - oy) * 27.5 : 62 + (w.e - ox) * 27.5); M.WL.push(['W' + i, w.v ? 'v' : 'h', c, a, b]); wf = Math.max(wf, w.v ? w.c - ox : w.e - ox); hf = Math.max(hf, w.v ? w.e - oy : w.c - oy); });
       if (!hasP) return { ERR: 'No panel (load center) in the Rough-In count for ' + type + '.' };
-      M.SRC = src.join(';'); M.FLOOR = [(wf + 2) * 27.5, (hf + 2) * 27.5]; M.C = [(wf + 2) / 2, (hf + 2) / 2];
+      M.SRC = src.join(';'); M.FLOOR = [(wf + 1) * 27.5, (hf + 1) * 27.5]; M.C = [(wf + 1) / 2, (hf + 1) / 2];
       M.BOXES = mk.map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
       return M;
     }
@@ -2871,7 +2911,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       host.innerHTML = `<div style="margin-top:12px;border:1px solid #E2E8F0;border-radius:10px;padding:10px;background:#fff;font-size:12px;">
         <div style="font-weight:600;margin-bottom:6px;">Assign each box to its circuit <span style="font-weight:400;color:#64748B;">(${M.BOXES.length - un} of ${M.BOXES.length} assigned · click a box in the 3D view to find its row · saved for model ${wiring3dEsc(type)})</span></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-          <label>Long side of the unit (ft) <input id="w3dLen" type="number" min="10" max="120" step="1" value="${M.len}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>
+          ${M.HASP ? `<label>Plan scale (pt per ft; 1/4" = 1'-0" is 18) <input id="w3dLen" type="number" min="3" max="120" step="1" value="${M.ppf}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>` : `<label>Long side of the unit (ft) <input id="w3dLen" type="number" min="10" max="120" step="1" value="${M.len}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>`}
           <span style="color:#CBD5E1">|</span>
           <select id="w3dBulkCat" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${Object.entries(M.CATS).map(([c, n]) => `<option value="${wiring3dEsc(c)}">${wiring3dEsc(c.slice(0, 38))} (${n})</option>`).join('')}</select>
           <select id="w3dBulkCkt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${opts('')}</select>
@@ -2888,16 +2928,17 @@ Object.assign(APP_TRANSLATIONS.en, {
         </div>
         <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" style="border-top:1px solid #F1F5F9;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
       host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
-      host.querySelector('#w3dLen').onchange = e => { sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
+      host.querySelector('#w3dLen').onchange = e => { if (M.HASP) sv.ppf = Math.max(3, Math.min(120, Number(e.target.value) || 18)); else sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
       host.querySelector('#w3dNewGo').onclick = () => { const id = host.querySelector('#w3dNewId').value.trim(); if (!id || M.NAME[id] || id === 'FA') return; const cur = Array.isArray(sv.extra) ? sv.extra : M.DEFX; sv.extra = cur.concat([{ id, name: id, cab: host.querySelector('#w3dNewCab').value }]); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); };
       host.querySelector('#w3dAuto').onclick = async () => { const msg = host.querySelector('#w3dAutoMsg'), bt = host.querySelector('#w3dAuto'); bt.disabled = true; try { const r = await wiring3dAutoAssign(type, M, sv, t => { msg.textContent = t; }); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); const m2 = host.querySelector('#w3dAutoMsg'); if (m2) m2.textContent = `${r.n} of ${r.total} boxes assigned from ${r.labels} circuit labels read${r.added ? ' · ' + r.added + ' new circuits added' : ''}. Review the rest by hand.`; } catch (e) { msg.textContent = e.message || 'Could not read the plan.'; msg.style.color = '#B91C1C'; bt.disabled = false; } };
       host.querySelector('#w3dBulkGo').onclick = () => { const cat = host.querySelector('#w3dBulkCat').value, v = host.querySelector('#w3dBulkCkt').value; if (!v) return; M.BOXES.forEach(b => { if (b.cat === cat && !sv.assign[b.id]) sv.assign[b.id] = v; }); save(); rebuild(); };
     }
     function wiring3dEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
     function wiring3dClose() { const m = document.getElementById('quantityWiring3dModal'); if (m) { if (m._ro) m._ro.disconnect(); m.remove(); } }
-    function wiring3dOpen(type) {
+    async function wiring3dOpen(type) {
       type = String(type || quantityChecklistTemplateType || '').toUpperCase();
       wiring3dClose();
+      if (!WIRING3D_MODELS[type] && !(type in WIRING3D_PLAN)) { try { quantityAiHydrate(); } catch (_) {} const t0 = document.createElement('div'); t0.id = 'quantityWiring3dModal'; t0.className = 'quantity-modal-overlay'; t0.style.cssText = 'display:flex;z-index:10090 !important;'; t0.innerHTML = '<div class="quantity-modal-card" style="background:#fff;padding:22px;max-width:420px;">Reading the plan walls…</div>'; wiring3dClose(); document.body.appendChild(t0); await wiring3dLoadPlan(type); wiring3dClose(); }
       let M = WIRING3D_MODELS[type] || wiring3dGenericModel(type);
       const modal = document.createElement('div');
       modal.id = 'quantityWiring3dModal'; modal.className = 'quantity-modal-overlay'; modal.style.cssText = 'display:flex;z-index:10090 !important;';
@@ -3019,7 +3060,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const g2 = grp(); const mb = btn(g2, 'Rotate', () => { mode = mode === 'rot' ? 'pan' : 'rot'; mb.textContent = mode === 'rot' ? 'Rotate' : 'Move'; });
       const g3 = grp(); [['Walls', 'w'], ['Rooms', 'r'], ['Cabinets', 'k'], ['Devices', 'd'], ['Labels', 't'], ['Legs', 'l'], ['Joists', 'c']].forEach(([n, k]) => btn(g3, n, b => { L[k] = !L[k]; b.style.opacity = L[k] ? 1 : .45; vis(); draw2(); }));
       const off = B.filter(b => b.off).length;
-      body.querySelector('#w3dNote').textContent = M.GEN ? 'Approximate: no walls are modelled for this model. Runs are free-angle with vertical drops from the ceiling; boxes not assigned to a circuit are left out. Scale comes from the long side you enter below. Set the circuit of every box to refine the lengths.' : 'Each circuit is its own NM-B cable (no conduit). In-wall runs go horizontal then vertical inside the wall; ceiling runs go free-angle; the island is fed along the floor. Dedicated circuits 1/3, 5/7, 9, 10, 11/13, 15/17 are included; 19/21 outdoor unit is not on the unit plan. Fire alarm (FA) is low voltage and not counted. ' + off + ' box(es) off a mapped wall. Estimate: includes 8 in slack per box end and 10% waste.';
+      body.querySelector('#w3dNote').textContent = M.GEN ? 'Approximate: walls are detected from the loaded plan (double lines), scaled with the plan scale below. Runs are free-angle with vertical drops from the ceiling, not routed inside the walls; boxes not assigned to a circuit are left out. Set the circuit of every box to refine the lengths.' : 'Each circuit is its own NM-B cable (no conduit). In-wall runs go horizontal then vertical inside the wall; ceiling runs go free-angle; the island is fed along the floor. Dedicated circuits 1/3, 5/7, 9, 10, 11/13, 15/17 are included; 19/21 outdoor unit is not on the unit plan. Fire alarm (FA) is low voltage and not counted. ' + off + ' box(es) off a mapped wall. Estimate: includes 8 in slack per box end and 10% waste.';
       let dn = null; const el = rd.domElement;
       const ray = e => { const r = el.getBoundingClientRect(), rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), cam); return rc; };
       const ground = e => { const pt = new THREE.Vector3(); return ray(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -S.t.y), pt) ? pt : null; };
