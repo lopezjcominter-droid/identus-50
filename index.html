@@ -2832,6 +2832,36 @@ Object.assign(APP_TRANSLATIONS.en, {
       M.BOXES = mk.map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
       return M;
     }
+    async function wiring3dAutoAssign(type, M, sv, say) {
+      const store = quantityStore(), template = store.templates[type];
+      const drawing = quantityModelSystemDrawing(template, 'Rough-In'); if (!drawing) throw new Error('This model has no drawing.');
+      const mk = (quantityAiCache[type + '|Rough-In'] || {}).markers.filter(m => m.on !== false);
+      say('Preparing the drawing…');
+      const url = quantityResolveDrawingUrl(drawing.dataUrl, drawing.storagePath) || await quantityStoragePreviewUrl(drawing.storagePath || drawing.storage_path);
+      const blob = await (await fetch(url)).blob(); const file = new File([blob], drawing.name || `${type}.pdf`, { type: 'application/pdf' });
+      const documentId = await quantityAiEnsureDocument(file);
+      const tiled = await quantityAiEnsureTiles(documentId, blob).catch(() => false); const cols = tiled ? 3 : 2;
+      const all = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4]; const ink = await quantityAiInkMap(blob, tiled).catch(() => null);
+      let regions = ink ? all.filter(r => (ink[r] || 0) >= 0.0025) : all; if (!regions.length) regions = all;
+      const legendDocs = await quantityAiLegendDocs().catch(() => []);
+      const session = (await sbClient.auth.getSession()).data.session; const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY };
+      const request = 'CIRCUIT LABELS, not devices. On this electrical plan every device (receptacle, switch, light, junction box) has its branch-circuit number written next to it, such as 2, 14, 16, 18, or 1/3 or 5/7 for dedicated circuits. Ignore every other text (room names, notes, dimensions, panel schedule, fixture tags). List ONE item per distinct circuit number found in this region: symbol = "CKT <number>" (for example "CKT 14" or "CKT 1/3"), count = how many labels of it you see, and one point for the CENTER OF EACH LABEL.';
+      let done = 0; const labels = [];
+      say(`Reading circuit numbers on the plan (0 of ${regions.length})…`);
+      await Promise.allSettled(regions.map(part => fetch('/.netlify/functions/ai-takeoff', { method: 'POST', headers, body: JSON.stringify({ projectId: PROJECT_ID, documentId, page: 1, part, request, locate: true, fast: false, legendDocumentIds: legendDocs.map(d => d.id) }) }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || 'Error ' + r.status); return b; }).then(res => {
+        const n = tiled ? part - 5 : part - 1;
+        (res.items || []).forEach(it => { const m = String(it.symbol || it.tag || '').match(/(\d+(?:\s*[\/,&-]\s*\d+)?)/); if (!m) return; const ck = m[1].replace(/\s*[,&-]\s*/g, '/').replace(/\s/g, ''); (it.points || []).forEach(q => labels.push({ ck, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); });
+      }).catch(e => { console.warn('circuit read failed', part, e); }).finally(() => { done++; say(`Reading circuit numbers on the plan (${done} of ${regions.length})…`); })));
+      if (!labels.length) throw new Error('The AI did not find circuit numbers on this plan.');
+      const known = new Set(M.OPTS); let n = 0, added = 0; sv.assign = sv.assign || {}; const extra = Array.isArray(sv.extra) ? sv.extra.slice() : M.DEFX.slice();
+      mk.forEach(m => {
+        if (sv.assign[m.id] || /LOADCENTER|PANEL/i.test(m.cat || '')) return;
+        let best = null, bd = .07; labels.forEach(l => { const d = Math.hypot(l.x - m.x, l.y - m.y); if (d < bd) { bd = d; best = l; } }); if (!best) return;
+        if (!known.has(best.ck)) { known.add(best.ck); extra.push({ id: best.ck, name: 'Circuit ' + best.ck, cab: best.ck.includes('/') ? '10/3' : '12/2' }); added++; }
+        sv.assign[m.id] = best.ck; n++;
+      });
+      sv.extra = extra; return { n, total: mk.length, labels: labels.length, added };
+    }
     function wiring3dAssignPanel(type, host, rebuild) {
       const store = quantityStore(), M = wiring3dGenericModel(type); if (!M || M.ERR) { host.innerHTML = ''; return; }
       const tpl = store.templates[type], sv = tpl.wiring3d || (tpl.wiring3d = { len: M.len, assign: {} }); sv.assign = sv.assign || {};
@@ -2848,6 +2878,9 @@ Object.assign(APP_TRANSLATIONS.en, {
           <button type="button" class="btn btn-secondary" id="w3dBulkGo" style="font-size:11px;padding:3px 9px;background:#fff;">Apply to unassigned of this type</button>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+          <button type="button" class="btn btn-primary" id="w3dAuto" style="font-size:11px;padding:4px 10px;">🎯 Read circuits from the plan (AI)</button><span id="w3dAutoMsg" style="color:#475569;"></span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
           <span style="color:#64748B;">New circuit</span>
           <input id="w3dNewId" placeholder="Name / No." style="width:90px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;">
           <select id="w3dNewCab" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;">${['14/2', '12/2', '10/2', '12/3', '10/3', '8/3', '6/3'].map(c => `<option>${c}</option>`).join('')}</select>
@@ -2857,6 +2890,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
       host.querySelector('#w3dLen').onchange = e => { sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
       host.querySelector('#w3dNewGo').onclick = () => { const id = host.querySelector('#w3dNewId').value.trim(); if (!id || M.NAME[id] || id === 'FA') return; const cur = Array.isArray(sv.extra) ? sv.extra : M.DEFX; sv.extra = cur.concat([{ id, name: id, cab: host.querySelector('#w3dNewCab').value }]); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); };
+      host.querySelector('#w3dAuto').onclick = async () => { const msg = host.querySelector('#w3dAutoMsg'), bt = host.querySelector('#w3dAuto'); bt.disabled = true; try { const r = await wiring3dAutoAssign(type, M, sv, t => { msg.textContent = t; }); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); const m2 = host.querySelector('#w3dAutoMsg'); if (m2) m2.textContent = `${r.n} of ${r.total} boxes assigned from ${r.labels} circuit labels read${r.added ? ' · ' + r.added + ' new circuits added' : ''}. Review the rest by hand.`; } catch (e) { msg.textContent = e.message || 'Could not read the plan.'; msg.style.color = '#B91C1C'; bt.disabled = false; } };
       host.querySelector('#w3dBulkGo').onclick = () => { const cat = host.querySelector('#w3dBulkCat').value, v = host.querySelector('#w3dBulkCkt').value; if (!v) return; M.BOXES.forEach(b => { if (b.cat === cat && !sv.assign[b.id]) sv.assign[b.id] = v; }); save(); rebuild(); };
     }
     function wiring3dEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
