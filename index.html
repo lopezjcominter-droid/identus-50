@@ -2715,7 +2715,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityOpenChecklistTemplate(type, system) {
       quantityAiHydrate();
       if (!quantityIsAdmin()) return;
-      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); } catch (_) {}
+      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) { const cur = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); if (cur.some(l => l.takeoff > 0)) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = cur; } } catch (_) {}
       quantityChecklistTemplateType = String(type || '').trim().toUpperCase();
       quantityChecklistTemplateSystem = QUANTITY_SYSTEMS.includes(system) ? system : 'Rough-In';
       quantityChecklistTemplateMode = 'template';
@@ -2736,6 +2736,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const draftRows = quantityChecklistDrafts[`${quantityChecklistTemplateType}|${tplSystem}`];
       let rows = draftRows || quantityModelSystemChecklist(template, tplSystem);
       if (!draftRows && !rows.some(l => Number(l?.takeoff) > 0)) rows = []; // nothing written yet: start empty, the AI count fills it
+      if (!rows.some(l => Number(l?.takeoff) > 0)) { const c = quantityAiCache[`${quantityChecklistTemplateType}|${tplSystem}`]; const ls = c && Array.isArray(c.markers) && c.markers.length ? quantityPlanLinesFrom(c.markers, tplSystem) : []; if (ls.length) rows = ls; } // a counted tab always shows its counted lines
       quantityRenderChecklistTemplateRows(rows);
       const systemPicker = document.createElement('div');
       systemPicker.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
@@ -2759,7 +2760,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!ownSaved) {
         const note = document.createElement('div');
         note.style.cssText = 'padding:8px 10px;margin-bottom:10px;border:1px solid #FCD34D;border-radius:8px;background:#FFFBEB;color:#92400E;font-size:12px;';
-        note.innerHTML = `<strong>Not saved yet.</strong> These lines are a copy of the Rough-In checklist to get you started. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
+        note.innerHTML = `<strong>Not saved yet.</strong> Counted lines stay here as a draft. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
         content.prepend(note);
       }
       content.prepend(systemPicker); quantityRefreshTabStatus();
@@ -3003,7 +3004,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const store = quantityStore(); const template = store.templates?.[type];
         // Active tabs = tabs with a drawing; tabs sharing the same drawing are read together.
         const plans = new Map(); const keyOf = d => String(d.storagePath || d.storage_path || (d.dataUrl || '').slice(0, 300) || d.name || '');
-        const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && quantityModelSystemDrawing(template, sys));
+        const roughDrawing = !!quantityModelSystemDrawing(template, 'Rough-In'); const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && (quantityModelSystemDrawing(template, sys) || roughDrawing));
         if (!systems.includes(current)) { if (!quantityModelSystemDrawing(template, 'Rough-In')) throw new Error('This model has no drawing yet.'); systems.push(current); }
         systems.forEach(sys => { const d = quantityModelSystemDrawing(template, sys) || quantityModelSystemDrawing(template, 'Rough-In'); const k = keyOf(d); if (!plans.has(k)) plans.set(k, { drawing: d, tabs: [] }); plans.get(k).tabs.push(sys); });
         if (!projectProfileComplete()) throw new Error('Answer the Project profile questions first (Project Setup → Project profile). The AI needs them to count correctly.');
@@ -3051,6 +3052,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             }
           });
         }
+        quantityAiPersist();
         if (!currentDone) throw new Error(`Nothing was read for the ${current} tab.`);
         quantityAiReview = { type, system: current, rows: {}, at, verified: false }; quantityAiLastTotals = currentDone.totals;
         quantityPlanSetMarkers(currentDone.markers); quantityAiCache[`${type}|${current}`].markers = quantityPlan.markers; quantityPlan.hidden = {}; quantityPlanFill(current); quantityPlanRenderMarks(); quantityPlanVerifyButton();
