@@ -1452,7 +1452,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     // Project profile: first-time questions the AI always uses as context (shared per project, admins edit).
     const PP_IDS = ['ppStructure', 'ppBox', 'ppWiring', 'ppPanelSheet', 'ppConductorSheet', 'ppLoads', 'ppData', 'ppLights', 'ppRepeat'];
     // EMI on 50 answers, used until an admin saves a profile for it.
-    const PP_EMI = { id: 'a695fae9-03a1-4d9d-99b2-7916b40cf3fe', ppBox: 'Metal', ppPanelSheet: 'E904', ppConductorSheet: 'E003', ppData: 'Box only', ppLights: 'Shown on the plan', scope: ['Rough-In', 'Trim-Out', 'Fire Alarm', 'Data', 'Common areas'] };
+    const PP_EMI = { id: 'a695fae9-03a1-4d9d-99b2-7916b40cf3fe', ppBox: 'Metal', ppPanelSheet: 'Each unit sheet', ppConductorSheet: 'E003', ppData: 'Box only', ppLights: 'Shown on the plan', scope: ['Rough-In', 'Trim-Out', 'Fire Alarm', 'Data', 'Common areas'] };
     function projectProfile() {
       let p = {}; try { p = JSON.parse(localStorage.getItem('cfg_profile_' + PROJECT_ID) || '{}') || {}; } catch (_) {}
       if (String(PROJECT_ID) === PP_EMI.id) { const { id, ...d } = PP_EMI; Object.entries(d).forEach(([k, v]) => { if (!p[k] || (Array.isArray(v) && !(p[k] || []).length)) p[k] = v; }); }
@@ -1462,7 +1462,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     async function projectProfileLoad() {
       const p = projectProfile(); const admin = typeof quantityIsAdmin === 'function' ? quantityIsAdmin() : true;
       let names = []; try { const { data } = await sbClient.from('ai_documents').select('file_name,title').eq('project_id', PROJECT_ID).eq('category', 'drawings').order('file_name'); names = [...new Set((data || []).map(d => d.title || d.file_name).filter(Boolean))]; } catch (_) {}
-      ['ppPanelSheet', 'ppConductorSheet'].forEach(id => { const el = document.getElementById(id); if (!el) return; const cur = p[id]; el.innerHTML = '<option value="">— Select —</option>' + [...new Set([...(cur ? [cur] : []), ...names])].map(n => `<option>${String(n).replace(/</g, '&lt;')}</option>`).join(''); });
+      ['ppPanelSheet', 'ppConductorSheet'].forEach(id => { const el = document.getElementById(id); if (!el) return; const cur = p[id]; el.innerHTML = '<option value="">— Select —</option>' + [...new Set([...(cur ? [cur] : []), 'Each unit sheet', ...names])].map(n => `<option>${String(n).replace(/</g, '&lt;')}</option>`).join(''); });
       PP_IDS.forEach(id => { const el = document.getElementById(id); if (el) { el.value = p[id] || ''; el.disabled = !admin; } });
       document.querySelectorAll('.pp-scope').forEach(c => { c.checked = (p.scope || []).includes(c.value); c.disabled = !admin; });
       const hint = document.getElementById('projectProfileHint'); if (hint) hint.textContent = projectProfileComplete(p) ? (admin ? '' : '· only admins can edit') : (admin ? '· please answer 1–6 before the first AI count' : '· an admin must answer these');
@@ -2821,6 +2821,18 @@ Object.assign(APP_TRANSLATIONS.en, {
       } finally { try { pdf.destroy(); } catch (_) {} }
     }
     // Exact text of the project's panel / conductor schedule sheets (PDF text layer saved in the Knowledge Base): no AI reading needed for amps and wire sizes.
+    // The unit sheet carries its own panel schedule: pull the lines around the panel / load center / amps from its text layer.
+    async function quantityAiUnitSheetText(blob) {
+      try {
+        const pdfjs = await quantityEnsurePdfJs(); const pdf = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise; let txt = '';
+        for (let pg = 1; pg <= Math.min(pdf.numPages, 2); pg++) { const c = await (await pdf.getPage(pg)).getTextContent(); txt += c.items.map(i => i.str).join(' ') + ' '; }
+        try { pdf.destroy(); } catch (_) {}
+        txt = txt.replace(/\s+/g, ' '); const out = []; let last = -1e9;
+        const re = /LOAD\s*CENTER|PANEL|\bMLO\b|MAIN\s+BREAKER|\b\d{2,3}\s*A(?:MP)?S?\b|1PH|208\/120/gi; let m;
+        while ((m = re.exec(txt)) && out.join(' ').length < 1800) { if (m.index - last < 160) continue; last = m.index; out.push(txt.slice(Math.max(0, m.index - 70), m.index + 140)); }
+        return out.length ? `TEXT FROM THIS UNIT SHEET AROUND ITS PANEL / LOAD CENTER (exact; take the load center amperage from here, never guess): ${out.join(' … ')} ` : '';
+      } catch (_) { return ''; }
+    }
     const quantityAiScheduleMemo = {};
     async function quantityAiScheduleText() {
       const p = projectProfile(); const names = [p.ppPanelSheet, p.ppConductorSheet].filter(Boolean); if (!names.length) return '';
@@ -3008,7 +3020,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           P(0.12, 'Adding the drawing to the AI Knowledge Base and reading it…'); const documentId = await quantityAiEnsureDocument(file);
           P(0.35, 'Cutting the plan into small regions…'); const tiled = await quantityAiEnsureTiles(documentId, blob).catch(error => { console.warn('Tiles skipped', error); return false; }); const allRegions = tiled ? [5, 6, 7, 8, 9, 10, 11, 12, 13] : [1, 2, 3, 4]; const ink = await quantityAiInkMap(blob, tiled).catch(() => null); let regions = ink ? allRegions.filter(r => (ink[r] || 0) >= 0.0025) : allRegions; if (!regions.length) regions = allRegions;
           const catalogs = {}; tabs.forEach(t => { catalogs[t] = quantityAiCatalog(t).filter(c => !/LOADCENTER/.test(c)); });
-          const scheduleText = await quantityAiScheduleText(); const request = `${projectProfileText()}${scheduleText}This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
+          const scheduleText = await quantityAiScheduleText(); const unitText = await quantityAiUnitSheetText(blob); const request = `${projectProfileText()}${scheduleText}${unitText}This plan feeds the checklist tabs ${tabs.map(t => `"${t}"`).join(', ')}. For EACH item you list, set the field "tab" to the tab it belongs to; the same symbol may be listed under several tabs (e.g. a receptacle is a box in Rough-In and a device in Trim-Out). ${tabs.map(t => `TAB "${t}": ${quantityAiTabContext(t)}${catalogs[t].length ? ` Write "symbol" EXACTLY as one of: ${catalogs[t].map(c => `"${c}"`).join('; ')}. Another name only if none fits (then name it from the legend in the same style).` : ''}`).join(' ')}${hints ? ' ' + hints : ''}`;
           let done = 0, total = regions.length * 2; P(0.45, 'Counting symbols…');
           const cacheKey = quantityAiHash(`${documentId}|${regions.join(',')}|${request}`); const saved = forceRecount ? null : quantityAiCacheGet(cacheKey); let passes;
           if (saved) { passes = saved.passes.map(list => list.map(value => ({ status: 'fulfilled', value }))); P(0.95, 'Using the saved reading of this drawing…'); quantitySuccessToast?.(`Saved reading from ${new Date(saved.t).toLocaleDateString()} used — Shift+click the count button to recount.`); }
