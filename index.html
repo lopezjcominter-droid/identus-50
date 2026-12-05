@@ -2912,6 +2912,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const rebuild = () => { if (modal._ro) modal._ro.disconnect(); const M2 = wiring3dGenericModel(type); wiring3dBuild(body, M2, type); hook(M2); };
         const hook = M2 => { M2.onPick = id => { const r = host.querySelector('#w3dRow' + id); if (r) { r.scrollIntoView({ block: 'center' }); r.style.background = '#FEF9C3'; setTimeout(() => { r.style.background = ''; }, 1600); } }; M2.note = true; };
         hook(M); wiring3dAssignPanel(type, host, rebuild);
+        { const tp = quantityStore().templates[type]; if (!(tp && tp.wiring3d && Object.keys(tp.wiring3d.assign || {}).length)) { const ab = host.querySelector('#w3dAuto'); if (ab) ab.click(); } }
       };
       if (window.THREE) return load();
       const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'; s.onload = load; s.onerror = () => { body.innerHTML = '<div style="padding:18px;color:#B91C1C;font-size:13px;">Could not load the 3D library. Check the connection and try again.</div>'; }; document.head.appendChild(s);
