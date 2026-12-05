@@ -2870,7 +2870,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       modal.innerHTML = `<div class="quantity-modal-card" style="max-width:1100px;width:96vw;max-height:94vh;overflow:auto;background:#fff;"><div class="quantity-modal-header"><div><h3>${wiring3dEsc(type)} · Wiring 3D estimate</h3><p>Boxes from the Rough-In count. Estimate only: review before using.</p></div><button class="btn btn-secondary" onclick="wiring3dClose()" aria-label="Close">✕</button></div><div id="w3dBody" style="padding:12px 16px;"></div><div id="w3dAssign" style="padding:0 16px 14px;"></div></div>`;
       document.body.appendChild(modal);
       const body = modal.querySelector('#w3dBody');
-      if (!M || M.ERR) { body.innerHTML = `<div style="padding:18px;color:#475569;font-size:13px;">${M && M.ERR ? wiring3dEsc(M.ERR) : 'No Rough-In count for <strong>' + wiring3dEsc(type) + '</strong> yet. Upload the model drawing and run the AI count first.'}</div>`; return; }
+      if (!M || M.ERR) { body.innerHTML = `<div style="padding:18px;color:#475569;font-size:13px;">${M && M.ERR ? wiring3dEsc(M.ERR) : 'The Rough-In count for <strong>' + wiring3dEsc(type) + '</strong> has no saved box positions yet (only quantities). Run the AI count to place them, then open 3D Wiring estimate again.<div style="margin-top:10px;"><button type="button" class="btn btn-primary" onclick="wiring3dClose();quantityAiCountCheck()">🎯 Run AI count check</button></div>'}</div>`; return; }
       const load = () => {
         wiring3dBuild(body, M, type);
         if (!M.GEN) return;
