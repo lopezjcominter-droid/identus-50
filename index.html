@@ -2814,7 +2814,8 @@ Object.assign(APP_TRANSLATIONS.en, {
           const scan = (get, N, M, vert) => { const raw = []; for (let a = 0; a < N; a++) { let s = -1, last = -1; for (let b = 0; b <= M; b++) { const on = b < M && get(a, b); if (on) { if (s < 0) s = b; last = b; } else if (s >= 0 && (b - last > GAP || b === M)) { if (last - s >= MIN) raw.push([a, s, last]); s = -1; } } }
             const used = new Array(raw.length).fill(false); for (let i = 0; i < raw.length; i++) { if (used[i]) continue; let [a, s, e] = raw[i], sa = a, n = 1; used[i] = true; for (let j = i + 1; j < raw.length; j++) { if (used[j]) continue; const r = raw[j]; if (r[0] - a > 4) break; if (r[1] <= e && r[2] >= s) { a = r[0]; s = Math.min(s, r[1]); e = Math.max(e, r[2]); sa += r[0]; n++; used[j] = true; } } segs.push({ v: vert, c: sa / n, s, e }); } };
           scan((y, x) => dark[y * W + x], H, W, false); scan((x, y) => dark[y * W + x], W, H, true);
-          const sm = document.createElement('canvas'); sm.width = 1400; sm.height = Math.round(1400 * H / W); sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height); return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs, img: sm.toDataURL('image/jpeg', .7) });
+          let texts = []; try { const tc = await page.getTextContent(); tc.items.forEach(i => { const t = String(i.str || '').trim(); if (/^\d{1,2}(\s*[,\/&]\s*\d{1,2})?$/.test(t)) texts.push({ ck: t.replace(/\s*[,&]\s*/g, '/').replace(/\s/g, ''), x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); }); } catch (_) {}
+          const sm = document.createElement('canvas'); sm.width = 1400; sm.height = Math.round(1400 * H / W); sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height); return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs, texts, img: sm.toDataURL('image/jpeg', .7) });
         } finally { try { pdf.destroy(); } catch (_) {} }
       } catch (e) { console.warn('plan read failed', e); return null; }
     }
@@ -2911,8 +2912,22 @@ Object.assign(APP_TRANSLATIONS.en, {
       M.BOXES = mk.map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
       return M;
     }
+    function wiring3dMatchLabels(type, M, sv, labels) {
+      const mk = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).filter(m => m.on !== false);
+      const known = new Set(M.OPTS); let n = 0, added = 0; sv.assign = sv.assign || {}; const extra = Array.isArray(sv.extra) ? sv.extra.slice() : M.DEFX.slice();
+      mk.forEach(m => {
+        if (sv.assign[m.id] || /LOADCENTER|PANEL/i.test(m.cat || '')) return;
+        let best = null, bk = 9, bd = .07; labels.forEach(l => { const d = Math.hypot(l.x - m.x, l.y - m.y), kn = known.has(l.ck) ? 0 : 1; if (d < .07 && (kn < bk || (kn === bk && d < bd))) { bk = kn; bd = d; best = l; } }); if (!best) return;
+        if (!known.has(best.ck)) { known.add(best.ck); extra.push({ id: best.ck, name: 'Circuit ' + best.ck, cab: best.ck.includes('/') ? '10/3' : '12/2' }); added++; }
+        sv.assign[m.id] = best.ck; n++;
+      });
+      sv.extra = extra; return { n, total: mk.length, labels: labels.length, added };
+    }
     async function wiring3dAutoAssign(type, M, sv, say) {
       const store = quantityStore(), template = store.templates[type];
+      const pl = WIRING3D_PLAN[type]; if (pl && pl.texts && pl.texts.length) { const r = wiring3dMatchLabels(type, M, sv, pl.texts); if (r.n) return r; }
+      if (window.WIRING3D_FREE) throw new Error('No circuit numbers in the PDF text. Press "Read circuits (AI)" to use the AI.');
+      sv.labels = null;
       const drawing = quantityModelSystemDrawing(template, 'Rough-In'); if (!drawing) throw new Error('This model has no drawing.');
       const mk = (quantityAiCache[type + '|Rough-In'] || {}).markers.filter(m => m.on !== false);
       say('Preparing the drawing…');
@@ -2932,15 +2947,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         (res.items || []).forEach(it => { const m = String(it.symbol || it.tag || '').match(/(\d+(?:\s*[\/,&-]\s*\d+)?)/); if (!m) return; const ck = m[1].replace(/\s*[,&-]\s*/g, '/').replace(/\s/g, ''); (it.points || []).forEach(q => labels.push({ ck, x: ((n % cols) + q.x) / cols, y: (Math.floor(n / cols) + q.y) / cols })); });
       }).catch(e => { console.warn('circuit read failed', part, e); }).finally(() => { done++; say(`Reading circuit numbers on the plan (${done} of ${regions.length})…`); })));
       if (!labels.length) throw new Error('The AI did not find circuit numbers on this plan.');
-      const known = new Set(M.OPTS); let n = 0, added = 0; sv.assign = sv.assign || {}; const extra = Array.isArray(sv.extra) ? sv.extra.slice() : M.DEFX.slice();
-      mk.forEach(m => {
-        if (sv.assign[m.id] || /LOADCENTER|PANEL/i.test(m.cat || '')) return;
-        let best = null, bd = .07; labels.forEach(l => { const d = Math.hypot(l.x - m.x, l.y - m.y); if (d < bd) { bd = d; best = l; } }); if (!best) return;
-        if (!known.has(best.ck)) { known.add(best.ck); extra.push({ id: best.ck, name: 'Circuit ' + best.ck, cab: best.ck.includes('/') ? '10/3' : '12/2' }); added++; }
-        sv.assign[m.id] = best.ck; n++;
-      });
-      sv.extra = extra; return { n, total: mk.length, labels: labels.length, added };
+      sv.labels = labels; return wiring3dMatchLabels(type, M, sv, labels);
     }
+
     function wiring3dAssignPanel(type, host, rebuild) {
       const store = quantityStore(), M = wiring3dGenericModel(type); if (!M || M.ERR) { host.innerHTML = ''; return; }
       const tpl = store.templates[type], sv = tpl.wiring3d || (tpl.wiring3d = { len: M.len, assign: {} }); sv.assign = sv.assign || {};
@@ -2995,7 +3004,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const rebuild = () => { if (modal._ro) modal._ro.disconnect(); const M2 = wiring3dGenericModel(type); wiring3dBuild(body, M2, type); hook(M2); };
         const hook = M2 => { M2.onPick = id => { const r = host.querySelector('#w3dRow' + id); if (r) { r.scrollIntoView({ block: 'center' }); r.style.background = '#FEF9C3'; setTimeout(() => { r.style.background = ''; }, 1600); } }; M2.note = true; };
         hook(M); wiring3dAssignPanel(type, host, rebuild);
-        { const tp = quantityStore().templates[type]; if (!(tp && tp.wiring3d && Object.keys(tp.wiring3d.assign || {}).length)) { const ab = host.querySelector('#w3dAuto'); if (ab) ab.click(); } }
+        { const tp = quantityStore().templates[type]; if (!(tp && tp.wiring3d && Object.keys(tp.wiring3d.assign || {}).length)) { const ab = host.querySelector('#w3dAuto'); if (ab) { window.WIRING3D_FREE = true; ab.click(); setTimeout(() => { window.WIRING3D_FREE = false; }, 4000); } } }
       };
       if (window.THREE) return load();
       const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'; s.onload = load; s.onerror = () => { body.innerHTML = '<div style="padding:18px;color:#B91C1C;font-size:13px;">Could not load the 3D library. Check the connection and try again.</div>'; }; document.head.appendChild(s);
