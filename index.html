@@ -2925,7 +2925,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     async function wiring3dAutoAssign(type, M, sv, say) {
       const store = quantityStore(), template = store.templates[type];
-      const pl = WIRING3D_PLAN[type]; if (pl && pl.texts && pl.texts.length) { const r = wiring3dMatchLabels(type, M, sv, pl.texts); if (r.n) return r; }
+      const pl = WIRING3D_PLAN[type]; if (pl && pl.texts && pl.texts.length) { const r = wiring3dMatchLabels(type, M, sv, pl.texts); const left = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).filter(m => m.on !== false && !/LOADCENTER|PANEL/i.test(m.cat || '') && !sv.assign[m.id]).length; if (r.n && (window.WIRING3D_FREE || !left)) return r; }
       if (window.WIRING3D_FREE) throw new Error('No circuit numbers in the PDF text. Press "Read circuits (AI)" to use the AI.');
       sv.labels = null;
       const drawing = quantityModelSystemDrawing(template, 'Rough-In'); if (!drawing) throw new Error('This model has no drawing.');
