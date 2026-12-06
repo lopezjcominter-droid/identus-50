@@ -75,7 +75,9 @@ export default async (request) => {
       legendImages.push(await image(lpaths[0], auth));
     }
     const [whole, quarter] = await Promise.all([image(paths[0], auth), image(paths[part], auth)]);
-    const USE_MODEL = input.fast ? FAST_MODEL : MODEL;
+    const ALLOWED = (process.env.OPENAI_TAKEOFF_ALLOWED || 'gpt-4.1-nano,gpt-4.1-mini,gpt-4.1').split(',').map(x => x.trim()).filter(Boolean);
+    const PICK = !IS_GEMINI && ALLOWED.includes(String(input.model || '')) ? String(input.model) : '';
+    const USE_MODEL = PICK || (input.fast ? FAST_MODEL : MODEL);
     const response = await fetch(`${AI_BASE}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(24000), headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(adaptPayload('chat/completions', {
       model: USE_MODEL, ...(/^(gpt-[6-9]|o\d)/.test(USE_MODEL) ? { reasoning_effort: process.env.OPENAI_TAKEOFF_EFFORT || 'low', max_completion_tokens: input.locate ? 8000 : 4000 } : { temperature: 0, seed: 50, max_tokens: 700 }), response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM + (input.locate ? LOCATE : '') }, { role: 'user', content: [
