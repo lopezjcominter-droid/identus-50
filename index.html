@@ -3534,7 +3534,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const sys = quantityChecklistTemplateSystem; const saved = (quantityModelSystemChecklist(template, sys) || []).map(l => [String(l.description || '').trim(), Number(l.takeoff) || 0]);
       const shown = quantityAiChecklistRows().map(l => [String(l.desc || '').trim(), Number(l.input?.value) || 0]).filter(l => l[0]);
       if (JSON.stringify(saved) !== JSON.stringify(shown)) { quantitySuccessToast('❌ Save the checklist first, then approve it.'); return; }
-      if (quantityAiReview && !quantityAiReview.verified) { quantitySuccessToast('❌ Verify the AI count on the plan first.'); return; }
+      if (sys !== 'Wiring' && quantityAiReview && !quantityAiReview.verified) { quantitySuccessToast('❌ Verify the AI count on the plan first.'); return; }
       template.review = { at: new Date().toISOString(), hash: quantityModelHash(template) };
       quantitySave(store); const ok = await quantityFlushRemoteSave(); if (!ok) return;
       quantityRefreshApprovalUi(); renderSetupDrawingModels(); quantitySuccessToast(`✅ ${type} approved`);
