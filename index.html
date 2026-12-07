@@ -2872,7 +2872,12 @@ Object.assign(APP_TRANSLATIONS.en, {
       const store = quantityStore(), tpl = (store.templates || {})[type];
       const mk = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false).slice();
       if (!tpl || !mk.length) return null;
-      if (!mk.some(m => /LOADCENTER|PANEL/i.test(m.cat || '')) && (WIRING3D_PLAN[type] || {}).panelPos) mk.push({ id: '__PANEL', cat: 'LOADCENTER', x: WIRING3D_PLAN[type].panelPos.x, y: WIRING3D_PLAN[type].panelPos.y, on: true });
+      let panelGuess = false;
+      if (!mk.some(m => /LOADCENTER|PANEL/i.test(m.cat || ''))) {
+        const pp = (tpl.wiring3d || {}).panelAt || (WIRING3D_PLAN[type] || {}).panelPos;
+        if (pp) { if (!(tpl.wiring3d || {}).panelAt) panelGuess = false; mk.push({ id: '__PANEL', cat: 'LOADCENTER', x: pp.x, y: pp.y, on: true }); }
+        else { const xs0 = mk.map(m => m.x), ys0 = mk.map(m => m.y); mk.push({ id: '__PANEL', cat: 'LOADCENTER', x: Math.min(...xs0), y: (Math.min(...ys0) + Math.max(...ys0)) / 2, on: true }); panelGuess = true; }
+      }
       const sv = tpl.wiring3d || {}, asg = sv.assign || {}, len = Number(sv.len) > 5 ? Number(sv.len) : 28, AR = 1.2;
       const PAL = ['#e24b4a', '#ef9f27', '#1d9e75', '#7f77dd', '#378add', '#d4537e', '#639922', '#993C1D', '#534AB7', '#0F6E56', '#185FA5', '#BA7517', '#993556', '#5F5E5A'];
       const M = { GEN: true, CK: [], DD: [], CAB: {}, NAME: {}, HX: { 0: '#888780', FA: '#A32D2D' }, SW: {}, SWN: {}, LEG: {}, WL: [], OPEN: {}, ROOMS: [], HT: [], DCB: {}, ISL: { x1: 62, x2: 62, y1: 55, y2: 55 }, BAL: [0, 0, 0, 0], len, OPTS: [], CATS: {} };
@@ -2908,9 +2913,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         src.push([id, Math.round(62 + fx * 27.5), Math.round(55 + fy * 27.5), t, 0, kd].join(','));
       });
       walls.forEach((w, i) => { const c = w.v ? 62 + (w.c - ox) * 27.5 : 55 + (w.c - oy) * 27.5, a = (w.v ? 55 + (w.s - oy) * 27.5 : 62 + (w.s - ox) * 27.5), b = (w.v ? 55 + (w.e - oy) * 27.5 : 62 + (w.e - ox) * 27.5); M.WL.push(['W' + i, w.v ? 'v' : 'h', c, a, b]); wf = Math.max(wf, w.v ? w.c - ox : w.e - ox); hf = Math.max(hf, w.v ? w.e - oy : w.c - oy); });
-      if (!hasP) return { ERR: 'No panel (load center) in the Rough-In count for ' + type + ', and no "LOAD CENTER" label was found in the PDF text. Add the load center to the Rough-In count.' };
+      M.PANELGUESS = panelGuess;
       M.SRC = src.join(';'); M.FLOOR = [(wf + 1) * 27.5, (hf + 1) * 27.5]; M.C = [(wf + 1) / 2, (hf + 1) / 2];
-      M.BOXES = mk.map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
+      M.BOXES = mk.filter(m => !/LOADCENTER|PANEL/i.test(m.cat || '')).map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
       return M;
     }
     function wiring3dMatchLabels(type, M, sv, labels) {
@@ -2961,6 +2966,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         <div style="font-weight:600;margin-bottom:6px;">Assign each box to its circuit <span style="font-weight:400;color:#64748B;">(${M.BOXES.length - un} of ${M.BOXES.length} assigned · click a box in the 3D view to find its row · saved for model ${wiring3dEsc(type)})</span></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
           ${M.HASP ? `<label>Plan scale (pt per ft; 1/4" = 1'-0" is 18) <input id="w3dLen" type="number" min="3" max="120" step="1" value="${M.ppf}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>` : `<label>Long side of the unit (ft) <input id="w3dLen" type="number" min="10" max="120" step="1" value="${M.len}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>`}
+          ${M.PANELGUESS ? `<label style="color:#B45309;">⚠ Panel location unknown. Panel next to box <select id="w3dPanelAt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:200px;"><option value="">— choose —</option>${M.BOXES.filter(b => b.id !== '__PANEL').map(b => `<option value="${wiring3dEsc(b.id)}">${wiring3dEsc(String(b.id).slice(0, 8))} · ${wiring3dEsc(b.cat.slice(0, 26))}</option>`).join('')}</select></label>` : ''}
           <span style="color:#CBD5E1">|</span>
           <select id="w3dBulkCat" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${Object.entries(M.CATS).map(([c, n]) => `<option value="${wiring3dEsc(c)}">${wiring3dEsc(c.slice(0, 38))} (${n})</option>`).join('')}</select>
           <select id="w3dBulkCkt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${opts('')}</select>
@@ -2979,6 +2985,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" data-id="${b.id}" style="border-top:1px solid #F1F5F9;${b.a ? '' : 'background:#FEF2F2;'}cursor:pointer;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
       host.querySelectorAll('tr[data-id]').forEach(r => r.onclick = e => { if (e.target.tagName === 'SELECT') return; if (WIRING3D_CUR && WIRING3D_CUR.focus) WIRING3D_CUR.focus(+r.dataset.id); });
       host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
+      { const pa = host.querySelector('#w3dPanelAt'); if (pa) pa.onchange = e => { const m = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).find(x => String(x.id) === e.target.value); if (!m) return; sv.panelAt = { x: m.x, y: m.y }; save(); rebuild(); }; }
       host.querySelector('#w3dLen').onchange = e => { if (M.HASP) sv.ppf = Math.max(3, Math.min(120, Number(e.target.value) || 18)); else sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
       host.querySelector('#w3dNewGo').onclick = () => { const id = host.querySelector('#w3dNewId').value.trim(); if (!id || M.NAME[id] || id === 'FA') return; const cur = Array.isArray(sv.extra) ? sv.extra : M.DEFX; sv.extra = cur.concat([{ id, name: id, cab: host.querySelector('#w3dNewCab').value }]); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); };
       { const wb = host.querySelector('#w3dWalls'); if (wb) wb.onclick = () => wiring3dWallEditor(type, M, sv, () => { save(); rebuild(); }); }
