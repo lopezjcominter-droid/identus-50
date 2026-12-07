@@ -3142,7 +3142,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       upd(); build(); rs();
     }
     // Per-activity AI model picker (TEST): '' = the Netlify default. The server only accepts models on its allowed list.
-    const AI_MODELS = ['gpt-4.1-nano', 'gpt-4.1-mini', 'gpt-4.1'];
+    const AI_MODELS = ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-4.1-mini', 'gpt-4.1'];
     function aiModelFor(act) { try { return (JSON.parse(localStorage.getItem('aiModelPrefs') || '{}')[act]) || ''; } catch (_) { return ''; } }
     function aiModelSet(act, v) { try { const p = JSON.parse(localStorage.getItem('aiModelPrefs') || '{}'); p[act] = v; localStorage.setItem('aiModelPrefs', JSON.stringify(p)); } catch (_) {} }
     function aiModelPick(act, el) { let v = el.value; if (v === '__other') { v = (prompt('Model name (exactly as OpenAI names it):', aiModelFor(act)) || '').trim(); } aiModelSet(act, v); if (el.closest('label')) { const o = [...el.options].find(x => x.value === v); if (!o && v) { const n = new Option(v, v, true, true); el.insertBefore(n, el.lastElementChild); } el.value = v; } }
