@@ -2882,7 +2882,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       const sv = tpl.wiring3d || {}, asg = sv.assign || {}, len = Number(sv.len) > 5 ? Number(sv.len) : 28, AR = 1.2;
       const PAL = ['#e24b4a', '#ef9f27', '#1d9e75', '#7f77dd', '#378add', '#d4537e', '#639922', '#993C1D', '#534AB7', '#0F6E56', '#185FA5', '#BA7517', '#993556', '#5F5E5A'];
       const M = { GEN: true, CK: [], DD: [], CAB: {}, NAME: {}, HX: { 0: '#888780', FA: '#A32D2D' }, SW: {}, SWN: {}, LEG: {}, WL: [], OPEN: {}, ROOMS: [], HT: [], DCB: {}, ISL: { x1: 62, x2: 62, y1: 55, y2: 55 }, BAL: [0, 0, 0, 0], len, OPTS: [], CATS: {} };
-      quantityModelSystemChecklist(tpl, 'Wiring').forEach(r => {
+      const wSaved = quantityModelSystemChecklist(tpl, 'Wiring'), wDraft = quantityChecklistDrafts[`${type}|Wiring`];
+      (wSaved.some(r => /CKT\s*#?\s*\S+/i.test(String(r.description || ''))) ? wSaved : (Array.isArray(wDraft) && wDraft.some(r => /CKT\s*#?\s*\S+/i.test(String(r.description || ''))) ? wDraft : wSaved)).forEach(r => {
         const d = String(r.description || ''), m = d.match(/CKT\s*#?\s*(\S+)/i); if (!m || M.NAME[m[1]]) return; const id = m[1];
         const nm = d.replace(/^.*?CKT\s*#?\s*\S+\s*[—–-]\s*/i, '').split(/\s[—–-]\s/)[0], c1 = d.match(/NM-B\s*(\d+\/\d)/i), c2 = d.match(/(\d)#(\d+)/);
         M.DD.push(id); (M.QTY = M.QTY || {})[id] = Number(r.takeoff) > 0 ? Number(r.takeoff) : null; M.NAME[id] = nm; M.CAB[id] = c1 ? c1[1] : c2 ? c2[2] + '/' + c2[1] : '12/2'; M.HX[id] = PAL[(M.DD.length - 1) % PAL.length]; M.OPTS.push(id);
