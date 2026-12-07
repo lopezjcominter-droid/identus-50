@@ -2900,6 +2900,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         pos = mk.map(m => [(m.x - x0) * AR * k, (m.y - y0) * k]);
       }
       const ox = Math.min(...pos.map(q => q[0]), ...walls.filter(w => w.v).map(w => w.c)) - 1, oy = Math.min(...pos.map(q => q[1]), ...walls.filter(w => !w.v).map(w => w.c)) - 1;
+      // Outlet or switch? Taken from the device symbols counted in Trim-Out / Lighting (nearest one to the box); the circuit name is only a fallback.
+      const DEV = ['Trim-Out', 'Lighting'].flatMap(sn => ((quantityAiCache[type + '|' + sn] || {}).markers || []).filter(x => x.on !== false)); M.DEVN = DEV.length;
+      const devClass = m => { let best = null, bd = .03; DEV.forEach(d => { const dd = Math.hypot(d.x - m.x, d.y - m.y); if (dd < bd) { bd = dd; best = d; } }); if (!best) return ''; const u = String(best.cat || '').toUpperCase(); if (/SWITCH|DIMMER|\bSW\b|3-?WAY|THREE-?WAY/.test(u)) return 'SW'; if (/GFCI|GFI/.test(u)) return 'GFCI'; if (/RECEPT|OUTLET|DUPLEX|QUAD/.test(u)) return 'DUPLEX'; return ''; };
       let wf = 0, hf = 0, hasP = false; const src = [];
       mk.forEach((m, mi) => {
         const fx = pos[mi][0] - ox, fy = pos[mi][1] - oy; wf = Math.max(wf, fx); hf = Math.max(hf, fy);
@@ -2907,7 +2910,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         let t, kd;
         if (!hasP && /LOADCENTER|PANEL/i.test(cat)) { t = 'PANEL'; kd = 'p'; hasP = true; }
         else if (/ROUND|PANCAKE|FAN|FIXTURE|LIGHT/i.test(cat)) { t = 'LF'; kd = 'c'; }
-        else { kd = walls.length ? 'w' : 'u'; t = a && /LIGHT/i.test(M.NAME[a] || '') ? 'SW' : /GFCI/i.test(cat) ? 'GFCI' : 'DUPLEX'; if (a && /KITCHEN|\bKIT\b/i.test(M.NAME[a] || '') && t !== 'SW') M.HT.push(id); }
+        else { kd = walls.length ? 'w' : 'u'; t = devClass(m) || (a && /LIGHT/i.test(M.NAME[a] || '') ? 'SW' : /GFCI/i.test(cat) ? 'GFCI' : 'DUPLEX'); if (a && /KITCHEN|\bKIT\b/i.test(M.NAME[a] || '') && t !== 'SW') M.HT.push(id); }
         if (a === 'FA') { t = 'SMOKE'; kd = 'd'; }
         if (a && kd !== 'p') M.DCB[id] = a;
         M.CATS[cat] = (M.CATS[cat] || 0) + 1;
@@ -2967,7 +2970,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         <div style="font-weight:600;margin-bottom:6px;">Assign each box to its circuit <span style="font-weight:400;color:#64748B;">(${M.BOXES.length - un} of ${M.BOXES.length} assigned · click a box in the 3D view to find its row · saved for model ${wiring3dEsc(type)})</span></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
           ${M.HASP ? `<label>Plan scale (pt per ft; 1/4" = 1'-0" is 18) <input id="w3dLen" type="number" min="3" max="120" step="1" value="${M.ppf}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>` : `<label>Long side of the unit (ft) <input id="w3dLen" type="number" min="10" max="120" step="1" value="${M.len}" style="width:64px;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;"></label>`}
-          ${M.PANELGUESS ? `<label style="color:#B45309;">⚠ Panel location unknown. Panel next to box <select id="w3dPanelAt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:200px;"><option value="">— choose —</option>${M.BOXES.filter(b => b.id !== '__PANEL').map(b => `<option value="${wiring3dEsc(b.id)}">${wiring3dEsc(String(b.id).slice(0, 8))} · ${wiring3dEsc(b.cat.slice(0, 26))}</option>`).join('')}</select></label>` : ''}
+          ${M.DEVN ? '' : `<div style="flex-basis:100%;color:#B45309;">⚠ Outlet or switch is not known yet: run the AI count in Trim-Out / Lighting so each box is identified by its symbol (until then it is guessed from the circuit name).</div>`}${M.PANELGUESS ? `<label style="color:#B45309;">⚠ Panel location unknown. Panel next to box <select id="w3dPanelAt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:200px;"><option value="">— choose —</option>${M.BOXES.filter(b => b.id !== '__PANEL').map(b => `<option value="${wiring3dEsc(b.id)}">${wiring3dEsc(String(b.id).slice(0, 8))} · ${wiring3dEsc(b.cat.slice(0, 26))}</option>`).join('')}</select></label>` : ''}
           <span style="color:#CBD5E1">|</span>
           <select id="w3dBulkCat" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${Object.entries(M.CATS).map(([c, n]) => `<option value="${wiring3dEsc(c)}">${wiring3dEsc(c.slice(0, 38))} (${n})</option>`).join('')}</select>
           <select id="w3dBulkCkt" style="padding:3px;border:1px solid #CBD5E1;border-radius:5px;max-width:230px;">${opts('')}</select>
