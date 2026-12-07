@@ -3449,7 +3449,14 @@ Object.assign(APP_TRANSLATIONS.en, {
       const type = quantityChecklistTemplateType, current = quantityChecklistTemplateSystem; const host = document.getElementById('quantityAiReview'); if (!type || !host) return;
       const say = (html, color) => { host.innerHTML = `<div style="font-size:12px;color:${color || '#1D4ED8'};">${html}</div>`; };
       const prog = (pct, label) => { pct = Math.max(0, Math.min(100, Math.round(pct))); host.innerHTML = `<div style="border:1px solid #BFDBFE;background:#F8FAFF;border-radius:8px;padding:10px;"><div style="display:flex;justify-content:space-between;font-size:12px;color:#1E3A8A;margin-bottom:6px;"><span>${label}</span><strong>${pct}%</strong></div><div style="height:10px;background:#DBEAFE;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:#2563EB;transition:width .3s;"></div></div></div>`; };
-      if (current === 'Wiring') { say('Wiring lines are circuits from the panel schedule; the AI count does not apply to them.', '#92400E'); return; }
+      if (current === 'Wiring') {
+        try {
+          say('Reading the circuit numbers on the plan…'); const store = quantityStore(); await wiring3dLoadPlan(type); const M2 = wiring3dGenericModel(type), tp = store.templates[type], sv2 = tp.wiring3d || (tp.wiring3d = { len: M2.len, assign: {} }); sv2.assign = sv2.assign || {};
+          const r = await wiring3dAutoAssign(type, M2, sv2, t => say(t)); tp.wiring3d = sv2; quantitySave(store); wiring3dPlanMarks();
+          say(`${r.n} of ${r.total} boxes assigned to circuits. Check the colored circles on the plan: tap one to change its circuit, hold to move it, then press 3D Wiring estimate.`);
+        } catch (e) { say(e.message || 'Could not read the circuits.', '#B91C1C'); }
+        return;
+      }
       try {
         const store = quantityStore(); const template = store.templates?.[type];
         // Active tabs = tabs with a drawing; tabs sharing the same drawing are read together.
