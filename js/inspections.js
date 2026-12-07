@@ -2623,7 +2623,7 @@ async function inspResetCurrentInspection(options = {}) {
       // inspection-generated row for this unit/type as well, so reset leaves
       // no stale failure, history, or related trace behind.
       const { data: remotePunchRows, error: punchLoadError } = await sbClient.from('punch_list')
-        .select('id,inspection_id,source,type,type_num,unit_id,location')
+        .select('id,inspection_id,source,type,type_num,unit_id')
         .eq('project_id', PROJECT_ID).eq('unit_id', remoteUnit.id);
       if (punchLoadError) throw punchLoadError;
       const punchIds = (remotePunchRows || []).filter(row => {
