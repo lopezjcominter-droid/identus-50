@@ -2814,7 +2814,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           const scan = (get, N, M, vert) => { const raw = []; for (let a = 0; a < N; a++) { let s = -1, last = -1; for (let b = 0; b <= M; b++) { const on = b < M && get(a, b); if (on) { if (s < 0) s = b; last = b; } else if (s >= 0 && (b - last > GAP || b === M)) { if (last - s >= MIN) raw.push([a, s, last]); s = -1; } } }
             const used = new Array(raw.length).fill(false); for (let i = 0; i < raw.length; i++) { if (used[i]) continue; let [a, s, e] = raw[i], sa = a, n = 1; used[i] = true; for (let j = i + 1; j < raw.length; j++) { if (used[j]) continue; const r = raw[j]; if (r[0] - a > 4) break; if (r[1] <= e && r[2] >= s) { a = r[0]; s = Math.min(s, r[1]); e = Math.max(e, r[2]); sa += r[0]; n++; used[j] = true; } } segs.push({ v: vert, c: sa / n, s, e }); } };
           scan((y, x) => dark[y * W + x], H, W, false); scan((x, y) => dark[y * W + x], W, H, true);
-          let texts = [], panelTxt = false, panelPos = null, swPos = []; try { const tc = await page.getTextContent(); let allT = ''; tc.items.forEach(i => { const t = String(i.str || '').trim(); allT += t + ' '; if (/^(\$\d?|S\d?)$/.test(t)) swPos.push({ x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); if (!panelPos && /LOAD\s*CENTER|^CENTER$|^PANEL\b/i.test(t)) panelPos = { x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }; if (/^\d{1,2}(\s*[,\/&]\s*\d{1,2})?$/.test(t)) texts.push({ ck: t.replace(/\s*[,&]\s*/g, '/').replace(/\s/g, ''), x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); }); panelTxt = /panel\s*schedule|load\s*cent|\bCKT\b|\bBREAKER/i.test(allT); } catch (_) {}
+          let texts = [], panelTxt = false, panelPos = null, swPos = []; try { const tc = await page.getTextContent(); let allT = ''; tc.items.forEach(i => { const t = String(i.str || '').trim(); allT += t + ' '; if (/^(\$\d?|S[2-4])$/.test(t)) swPos.push({ x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); if (!panelPos && /LOAD\s*CENTER|^CENTER$|^PANEL\b/i.test(t)) panelPos = { x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }; if (/^\d{1,2}(\s*[,\/&]\s*\d{1,2})?$/.test(t)) texts.push({ ck: t.replace(/\s*[,&]\s*/g, '/').replace(/\s/g, ''), x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); }); panelTxt = /panel\s*schedule|load\s*cent|\bCKT\b|\bBREAKER/i.test(allT); } catch (_) {}
           const sm = document.createElement('canvas'); sm.width = 1400; sm.height = Math.round(1400 * H / W); sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height); return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs, texts, panel: panelTxt, panelPos, sw: swPos, img: sm.toDataURL('image/jpeg', .7) });
         } finally { try { pdf.destroy(); } catch (_) {} }
       } catch (e) { console.warn('plan read failed', e); return null; }
@@ -3080,7 +3080,6 @@ Object.assign(APP_TRANSLATIONS.en, {
     function wiring3dBuild(body, M, type) {
       const F = v => v / 27.5, PL = 9.4, PZ = 4.15, PF = 3.3, PT = 5.0, WH = 9.5;
       const segs = w => { let s = [[w[3], w[4]]]; (M.OPEN[w[0]] || []).forEach(o => { const n = []; s.forEach(g => { if (o[1] <= g[0] || o[0] >= g[1]) n.push(g); else { if (o[0] > g[0]) n.push([g[0], o[0]]); if (o[1] < g[1]) n.push([o[1], g[1]]); } }); s = n; }); return s; };
-      const LIT = new Set(Object.values(M.LEG).flat());
       const B = M.SRC.split(';').map(s => {
         const a = s.split(','); const o = { id: +a[0], x: F(+a[1] - 62), y: F(+a[2] - 55), t: a[3], c: +a[4], k: a[5] };
         if (M.DCB[o.id]) o.dc = M.DCB[o.id];
@@ -3093,6 +3092,8 @@ Object.assign(APP_TRANSLATIONS.en, {
         }
         return o;
       });
+      if (M.GEN) { M.LEG = {}; const sws = B.filter(b => /^SW/.test(b.t) && b.c); B.filter(b => b.k === 'c' && b.c).forEach(f => { let best = null, bd = 1e9; sws.forEach(q => { if (q.c !== f.c) return; const d = Math.hypot(q.x - f.x, q.y - f.y); if (d < bd) { bd = d; best = q; } }); if (best) (M.LEG[best.id] = M.LEG[best.id] || []).push(f.id); }); }
+      const LIT = new Set(Object.values(M.LEG).flat());
       const PAN = B.find(b => b.k === 'p'), BY = id => B.find(b => b.id === id), ALL = [...M.CK, ...M.DD];
       const cost = (a, b) => {
         const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y), ia = a.k === 'i', ib = b.k === 'i';
@@ -3183,7 +3184,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             else if (e.t === 'c') { pts = (a.k === 'c' && b.k === 'c') ? arc(a, b, z, .2) : rounded([P(a.x, a.y, a.z), P(a.x, a.y, z), P(b.x, b.y, z), P(b.x, b.y, b.z)], 1.2); }
             else { const zf = .08 + lj * .4, pa = a.k === 'p' ? PF : a.z; pts = rounded([P(a.x, a.y, pa), P(a.x, a.y, zf), P(b.x, a.y, zf), P(b.x, b.y, zf), P(b.x, b.y, b.z)], 1.2); }
             const geo = new THREE.BufferGeometry().setFromPoints(pts);
-            if (e.g === '3') { const ln = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: H('#7f77dd'), dashSize: .45, gapSize: .25 })); ln.computeLineDistances(); G.f.add(ln); }
+            if (e.g === '3' || e.g === 'l') { const ln = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: H(e.g === 'l' ? M.HX[c] : '#7f77dd'), dashSize: .45, gapSize: .25 })); ln.computeLineDistances(); G.f.add(ln); }
             else { const u = pts.filter((p, i) => !i || p.distanceTo(pts[i - 1]) > 1e-3); let mesh; try { mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(u, false, 'catmullrom', .1), Math.max(8, u.length * 3), .07, 5, false), new THREE.MeshBasicMaterial({ color: H(M.HX[c]) })); } catch (_) { mesh = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: H(M.HX[c]) })); } (e.g === 'l' ? G.l : G.f).add(mesh); } }); });
         vis(); draw2(); tbl(); chips(); sumBar();
       };
