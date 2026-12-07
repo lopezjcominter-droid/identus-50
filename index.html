@@ -2870,9 +2870,10 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function wiring3dGenericModel(type) {
       const store = quantityStore(), tpl = (store.templates || {})[type];
-      const mk = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false).slice();
+      const mk = wiring3dMarkers(type).slice();
       if (!tpl || !mk.length) return null;
       let panelGuess = false;
+      const paSaved = (tpl.wiring3d || {}).panelAt; if (paSaved) { for (let i = mk.length - 1; i >= 0; i--) if (/LOADCENTER|PANEL/i.test(mk[i].cat || '')) mk.splice(i, 1); }
       if (!mk.some(m => /LOADCENTER|PANEL/i.test(m.cat || ''))) {
         const pp = (tpl.wiring3d || {}).panelAt || (WIRING3D_PLAN[type] || {}).panelPos;
         if (pp) { if (!(tpl.wiring3d || {}).panelAt) panelGuess = false; mk.push({ id: '__PANEL', cat: 'LOADCENTER', x: pp.x, y: pp.y, on: true }); }
@@ -2919,7 +2920,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       return M;
     }
     function wiring3dMatchLabels(type, M, sv, labels) {
-      const mk = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).filter(m => m.on !== false);
+      const mk = wiring3dMarkers(type);
       const known = new Set(M.OPTS); let n = 0, added = 0; sv.assign = sv.assign || {}; const extra = Array.isArray(sv.extra) ? sv.extra.slice() : M.DEFX.slice();
       mk.forEach(m => {
         if (sv.assign[m.id] || /LOADCENTER|PANEL/i.test(m.cat || '')) return;
@@ -2931,11 +2932,11 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     async function wiring3dAutoAssign(type, M, sv, say) {
       const store = quantityStore(), template = store.templates[type];
-      const pl = WIRING3D_PLAN[type]; if (pl && pl.texts && pl.texts.length) { const r = wiring3dMatchLabels(type, M, sv, pl.texts); const left = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).filter(m => m.on !== false && !/LOADCENTER|PANEL/i.test(m.cat || '') && !sv.assign[m.id]).length; if (r.n && (window.WIRING3D_FREE || !left)) return r; }
+      const pl = WIRING3D_PLAN[type]; if (pl && pl.texts && pl.texts.length) { const r = wiring3dMatchLabels(type, M, sv, pl.texts); const left = wiring3dMarkers(type).filter(m => !/LOADCENTER|PANEL/i.test(m.cat || '') && !sv.assign[m.id]).length; if (r.n && (window.WIRING3D_FREE || !left)) return r; }
       if (window.WIRING3D_FREE) throw new Error('No circuit numbers in the PDF text. Press "Read circuits (AI)" to use the AI.');
       sv.labels = null;
       const drawing = quantityModelSystemDrawing(template, 'Rough-In'); if (!drawing) throw new Error('This model has no drawing.');
-      const mk = (quantityAiCache[type + '|Rough-In'] || {}).markers.filter(m => m.on !== false);
+      const mk = wiring3dMarkers(type);
       say('Preparing the drawing…');
       const url = quantityResolveDrawingUrl(drawing.dataUrl, drawing.storagePath) || await quantityStoragePreviewUrl(drawing.storagePath || drawing.storage_path);
       const blob = await (await fetch(url)).blob(); const file = new File([blob], drawing.name || `${type}.pdf`, { type: 'application/pdf' });
@@ -2985,7 +2986,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         <div style="max-height:230px;overflow:auto;border:1px solid #E2E8F0;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><tbody>${M.BOXES.map(b => `<tr id="w3dRow${b.id}" data-id="${b.id}" style="border-top:1px solid #F1F5F9;${b.a ? '' : 'background:#FEF2F2;'}cursor:pointer;"><td style="padding:3px 6px;width:46px;color:#64748B;">#${b.id}</td><td style="padding:3px 6px;">${wiring3dEsc(b.cat.slice(0, 44))}</td><td style="padding:3px 6px;width:260px;"><select data-b="${b.id}" style="width:100%;padding:2px;border:1px solid #CBD5E1;border-radius:5px;">${opts(b.a)}</select></td></tr>`).join('')}</tbody></table></div></div>`;
       host.querySelectorAll('tr[data-id]').forEach(r => r.onclick = e => { if (e.target.tagName === 'SELECT') return; if (WIRING3D_CUR && WIRING3D_CUR.focus) WIRING3D_CUR.focus(+r.dataset.id); });
       host.querySelectorAll('select[data-b]').forEach(s => s.onchange = () => { const v = s.value; if (v) sv.assign[s.dataset.b] = v; else delete sv.assign[s.dataset.b]; save(); rebuild(); });
-      { const pa = host.querySelector('#w3dPanelAt'); if (pa) pa.onchange = e => { const m = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).find(x => String(x.id) === e.target.value); if (!m) return; sv.panelAt = { x: m.x, y: m.y }; save(); rebuild(); }; }
+      { const pa = host.querySelector('#w3dPanelAt'); if (pa) pa.onchange = e => { const m = wiring3dMarkers(type).find(x => String(x.id) === e.target.value); if (!m) return; sv.panelAt = { x: m.x, y: m.y }; save(); rebuild(); }; }
       host.querySelector('#w3dLen').onchange = e => { if (M.HASP) sv.ppf = Math.max(3, Math.min(120, Number(e.target.value) || 18)); else sv.len = Math.max(10, Math.min(120, Number(e.target.value) || 28)); save(); rebuild(); };
       host.querySelector('#w3dNewGo').onclick = () => { const id = host.querySelector('#w3dNewId').value.trim(); if (!id || M.NAME[id] || id === 'FA') return; const cur = Array.isArray(sv.extra) ? sv.extra : M.DEFX; sv.extra = cur.concat([{ id, name: id, cab: host.querySelector('#w3dNewCab').value }]); save(); wiring3dAssignPanel(type, host, rebuild); rebuild(); };
       { const wb = host.querySelector('#w3dWalls'); if (wb) wb.onclick = () => wiring3dWallEditor(type, M, sv, () => { save(); rebuild(); }); }
@@ -2995,14 +2996,32 @@ Object.assign(APP_TRANSLATIONS.en, {
     function wiring3dEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
     function wiring3dClose() { const m = document.getElementById('quantityWiring3dModal'); if (m) { if (m._ro) m._ro.disconnect(); m.remove(); } }
     // WIRING tab: the same plan tool as Rough-In, but each box is a circle in the colour of its circuit (number inside). Tap a circle to choose its circuit.
+    function wiring3dMarkers(type) {
+      const tpl = (quantityStore().templates || {})[type];
+      const base = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false);
+      const ex = ((tpl && tpl.wiring3d && tpl.wiring3d.boxes) || []).map(b => ({ id: b.id, cat: b.cat || 'ADDED BOX', x: b.x, y: b.y, on: true, added: true }));
+      return base.concat(ex);
+    }
+    // Wiring tab "Add" tool: place the load center, or a box the Rough-In count missed, straight onto a circuit.
+    function wiring3dAddAt(cat, x, y) {
+      const type = quantityChecklistTemplateType, store = quantityStore(), tpl = store.templates[type]; if (!tpl) return;
+      const sv = tpl.wiring3d || (tpl.wiring3d = { assign: {} }); sv.assign = sv.assign || {};
+      if (cat === '__LC') sv.panelAt = { x, y };
+      else if (cat.startsWith('__C:')) { sv.boxes = sv.boxes || []; const id = Math.max(900000, ...sv.boxes.map(b => b.id)) + 1; sv.boxes.push({ id, cat: 'ADDED BOX', x, y }); sv.assign[id] = cat.slice(4); }
+      else return;
+      tpl.wiring3d = sv; quantitySave(store); wiring3dPlanMarks();
+    }
     function wiring3dPlanMarks(tries) {
       const type = quantityChecklistTemplateType; if (!type || quantityChecklistTemplateSystem !== 'Wiring') return;
       const p = quantityPlan, host = document.getElementById('quantityPlanMarks');
       if (!p || !host || !p.w) { if ((tries || 0) < 25) setTimeout(() => wiring3dPlanMarks((tries || 0) + 1), 400); return; }
       const M = wiring3dGenericModel(type); if (!M || M.ERR) { host.innerHTML = ''; return; }
       const store = quantityStore(), tpl = store.templates[type], sv = tpl.wiring3d || {}, asg = sv.assign || {};
-      const mk = ((quantityAiCache[type + '|Rough-In'] || {}).markers || []).filter(m => m.on !== false && !/LOADCENTER|PANEL/i.test(m.cat || ''));
+      const mk = wiring3dMarkers(type).filter(m => !/LOADCENTER|PANEL/i.test(m.cat || ''));
       host.innerHTML = mk.map(m => { const a = asg[m.id], col = a ? (M.HX[a] || '#A32D2D') : '#64748B'; return `<div data-wk="${wiring3dEsc(String(m.id))}" title="${wiring3dEsc(m.cat)}${a ? ' · circuit ' + wiring3dEsc(a) : ' · no circuit'} — tap to choose the circuit" style="position:absolute;left:${m.x * p.w}px;top:${m.y * p.h}px;width:calc(var(--mk)*1.5);height:calc(var(--mk)*1.5);margin:calc(var(--mk)*-.75) 0 0 calc(var(--mk)*-.75);border-radius:50%;box-sizing:border-box;border:calc(var(--mk)/6) ${a ? 'solid' : 'dashed'} ${col};background:${a ? col : 'rgba(255,255,255,.55)'};color:#fff;font:700 calc(var(--mk)*.6)/1 sans-serif;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;">${a ? wiring3dEsc(String(a).slice(0, 4)) : ''}</div>`; }).join('');
+      { const pp = sv.panelAt || (WIRING3D_PLAN[type] || {}).panelPos || (((quantityAiCache[type + '|Rough-In'] || {}).markers || []).find(m => m.on !== false && /LOADCENTER|PANEL/i.test(m.cat || '')) || null);
+        if (pp) host.insertAdjacentHTML('beforeend', `<div title="Load center (panel)" style="position:absolute;left:${pp.x * p.w}px;top:${pp.y * p.h}px;width:calc(var(--mk)*1.7);height:calc(var(--mk)*1.7);margin:calc(var(--mk)*-.85) 0 0 calc(var(--mk)*-.85);background:#0F172A;color:#fff;border:calc(var(--mk)/6) solid #FACC15;font:700 calc(var(--mk)*.7)/1 sans-serif;display:flex;align-items:center;justify-content:center;pointer-events:none;">LC</div>`); }
+      const addSel = document.getElementById('quantityPlanAdd'); if (addSel) { const cur = addSel.value; addSel.innerHTML = '<option value="">— pan only</option><option value="__LC">+ Load center (panel)</option>' + M.OPTS.concat(['FA']).map(c => `<option value="__C:${wiring3dEsc(c)}">+ Box on circuit ${wiring3dEsc(c)}</option>`).join(''); if ([...addSel.options].some(o => o.value === cur)) addSel.value = cur; }
       const legend = document.getElementById('quantityPlanLegend'); if (!legend) return;
       const cnt = c => mk.filter(m => asg[m.id] === c).length, un = mk.filter(m => !asg[m.id]).length;
       legend.innerHTML = `<span style="font-size:11px;color:#475569;">Circuits (on the plan / in the checklist):</span> ` + M.OPTS.concat(['FA']).map(c => { const n = cnt(c), q = (M.QTY || {})[c], bad = q != null && n !== q; return (n || q != null) ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid ${bad ? '#F59E0B' : '#CBD5E1'};border-radius:999px;background:#fff;font-size:11px;${bad ? 'color:#B45309;font-weight:600;' : ''}"><span style="width:9px;height:9px;border-radius:50%;background:${M.HX[c] || '#A32D2D'};"></span>${wiring3dEsc(c)}: ${n}${q != null ? ' / ' + q : ''}${bad ? ' ⚠' : ''}</span>` : ''; }).join(' ') + ` <span style="font-size:11px;${un ? 'color:#B91C1C;' : 'color:#15803D;'}">${un ? un + ' without circuit' : 'all assigned'}</span> <button type="button" class="btn btn-secondary" id="w3pFree" style="font-size:11px;padding:3px 8px;">Read circuit numbers (free)</button> <button type="button" class="btn btn-secondary" id="w3pAi" style="font-size:11px;padding:3px 8px;">Complete with AI</button> <span id="w3pMsg" style="font-size:11px;color:#1D4ED8;"></span>`;
@@ -3016,9 +3035,9 @@ Object.assign(APP_TRANSLATIONS.en, {
       const store = quantityStore(), tpl = store.templates[type], sv = tpl.wiring3d || (tpl.wiring3d = { len: M.len, assign: {} }); sv.assign = sv.assign || {};
       document.getElementById('w3pPick')?.remove();
       const d = document.createElement('div'); d.id = 'w3pPick'; d.style.cssText = `position:fixed;z-index:10100;left:${Math.min(ev.clientX, innerWidth - 270)}px;top:${Math.min(ev.clientY, innerHeight - 320)}px;background:#fff;border:1px solid #CBD5E1;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.2);max-height:300px;overflow:auto;width:260px;font-size:12px;`;
-      const opts = [['', '— no circuit —']].concat(M.OPTS.map(c => [c, c + ' · ' + (M.NAME[c] || '')]), [['FA', 'FA · Fire alarm (low voltage)']]);
+      const opts = [['', '— no circuit —']].concat(M.OPTS.map(c => [c, c + ' · ' + (M.NAME[c] || '')]), [['FA', 'FA · Fire alarm (low voltage)']], (sv.boxes || []).some(b => String(b.id) === String(id)) ? [['__DEL', '🗑 Remove this added box']] : []);
       d.innerHTML = opts.map(([v, t]) => `<div data-v="${wiring3dEsc(v)}" style="padding:6px 10px;cursor:pointer;display:flex;align-items:center;gap:6px;border-bottom:1px solid #F1F5F9;"><span style="width:10px;height:10px;border-radius:50%;background:${v ? (M.HX[v] || '#A32D2D') : '#CBD5E1'};flex:none;"></span>${wiring3dEsc(t)}</div>`).join('');
-      d.onclick = e => { const o = e.target.closest('[data-v]'); if (!o) return; if (o.dataset.v) sv.assign[id] = o.dataset.v; else delete sv.assign[id]; tpl.wiring3d = sv; quantitySave(store); d.remove(); wiring3dPlanMarks(); };
+      d.onclick = e => { const o = e.target.closest('[data-v]'); if (!o) return; if (o.dataset.v === '__DEL') { sv.boxes = (sv.boxes || []).filter(b => String(b.id) !== String(id)); delete sv.assign[id]; } else if (o.dataset.v) sv.assign[id] = o.dataset.v; else delete sv.assign[id]; tpl.wiring3d = sv; quantitySave(store); d.remove(); wiring3dPlanMarks(); };
       document.body.appendChild(d); setTimeout(() => document.addEventListener('pointerdown', function h(e) { if (!d.contains(e.target)) { d.remove(); document.removeEventListener('pointerdown', h); } }), 50);
     }
     async function wiring3dOpen(type) {
@@ -3696,7 +3715,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (mk) { const m = quantityPlan.markers.find(x => String(x.id) === mk.dataset.mk); if (m) { if (m.manual) quantityPlan.markers = quantityPlan.markers.filter(x => x !== m); else m.on = !m.on; quantityPlanRenderMarks(); } return; }
         const cat = document.getElementById('quantityPlanAdd')?.value; if (!cat) return;
         const r = view.getBoundingClientRect(); const x = (e.clientX - r.left - quantityPlan.x) / quantityPlan.k / quantityPlan.w, y = (e.clientY - r.top - quantityPlan.y) / quantityPlan.k / quantityPlan.h;
-        if (x < 0 || x > 1 || y < 0 || y > 1) return; quantityPlan.markers.push({ id: Date.now() + Math.random(), cat, x, y, on: true, manual: true }); quantityPlanRenderMarks();
+        if (x < 0 || x > 1 || y < 0 || y > 1) return; if (quantityChecklistTemplateSystem === 'Wiring') { wiring3dAddAt(cat, x, y); return; } quantityPlan.markers.push({ id: Date.now() + Math.random(), cat, x, y, on: true, manual: true }); quantityPlanRenderMarks();
       });
       window.addEventListener('resize', () => { if (document.getElementById('quantityPlanView')) quantityPlanFit(); });
     }
