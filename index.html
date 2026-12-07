@@ -4980,7 +4980,14 @@ Object.assign(APP_TRANSLATIONS.en, {
     let quantityFloorDetailTimer = null, quantityFloorDetailTask = null, quantityFloorDragged = false;
     const quantityFloorPageCache = new Map();
     function quantityFloorMedia() { return document.querySelector('#quantityFloorPlanBoard .quantity-plan-media'); }
+    let quantityFloorFrame = 0;
     function quantityFloorApplyView(planKey) {
+      // Wheel/pointer events fire faster than the screen refreshes: draw once per frame.
+      if (planKey !== quantityFloorViewKey || !quantityFloorViewKey) return quantityFloorApplyViewNow(planKey);
+      if (quantityFloorFrame) return;
+      quantityFloorFrame = requestAnimationFrame(() => { quantityFloorFrame = 0; quantityFloorApplyViewNow(quantityFloorViewKey); });
+    }
+    function quantityFloorApplyViewNow(planKey) {
       const board = document.getElementById('quantityFloorPlanBoard'); const media = quantityFloorMedia();
       if (!board || !media) return;
       if (planKey !== quantityFloorViewKey) { quantityFloorViewKey = planKey; quantityFloorZoom = 1; quantityFloorPanX = 0; quantityFloorPanY = 0; }
@@ -5060,7 +5067,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       }
       return quantityFloorPageCache.get(key);
     }
-    function quantityFloorScheduleDetail() { clearTimeout(quantityFloorDetailTimer); quantityFloorDetailTimer = setTimeout(quantityFloorRenderDetail, 180); }
+    function quantityFloorScheduleDetail() { clearTimeout(quantityFloorDetailTimer); quantityFloorDetailTimer = setTimeout(quantityFloorRenderDetail, 220); }
     async function quantityFloorRenderDetail() {
       const board = document.getElementById('quantityFloorPlanBoard'); const media = quantityFloorMedia(); const base = media?.querySelector('canvas.quantity-pdf-canvas');
       try { quantityFloorDetailTask?.cancel(); } catch (_) {}
@@ -5588,6 +5595,11 @@ Object.assign(APP_TRANSLATIONS.en, {
       [zoomOut, label, zoomIn, reset, hand].forEach(control => zoomGroup.appendChild(control));
       if (clear) controls.insertBefore(zoomGroup, clear); else controls.appendChild(zoomGroup);
     }
+    let quantityDrawingFrame = 0;
+    function quantityApplyDrawingViewSoon() {
+      if (quantityDrawingFrame) return;
+      quantityDrawingFrame = requestAnimationFrame(() => { quantityDrawingFrame = 0; quantityApplyDrawingView(); });
+    }
     function quantityApplyDrawingView() {
       quantityEnsureDrawingTools();
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage');
@@ -5912,7 +5924,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (Math.abs(dx) + Math.abs(dy) > 2) quantityDrawingDrag.moved = true;
       quantityDrawingPanX += dx; quantityDrawingPanY += dy;
       quantityDrawingDrag.x = event.clientX; quantityDrawingDrag.y = event.clientY;
-      quantityApplyDrawingView();
+      quantityApplyDrawingViewSoon();
     }
     function quantityDrawingPointerUp(event) {
       if (!quantityDrawingDrag) {
