@@ -29,7 +29,16 @@ export const DEFAULT_CHAT_MODEL = IS_GEMINI ? (process.env.GEMINI_MODEL || 'gemi
 export const DEFAULT_EMBED_MODEL = READ.embedModel;
 // Small differences between the two services.
 export function adaptPayload(path, payload, isGemini = IS_GEMINI) {
-  if (!isGemini) return payload;
+  if (!isGemini) {
+    // GPT-6 / o-series reasoning models: no temperature/seed, max_completion_tokens, and room for the thinking tokens.
+    if (path.startsWith('chat/') && /^(gpt-[6-9]|o\d)/.test(String(payload.model || ''))) {
+      const q = { ...payload }; delete q.temperature; delete q.seed;
+      if (q.max_tokens) { q.max_completion_tokens = Math.max(1500, q.max_tokens * 4); delete q.max_tokens; }
+      q.reasoning_effort = q.reasoning_effort || 'low';
+      return q;
+    }
+    return payload;
+  }
   const p = { ...payload };
   if (path.startsWith('chat/')) {
     delete p.seed;
