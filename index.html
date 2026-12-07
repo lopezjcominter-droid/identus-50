@@ -4404,27 +4404,41 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityUnitLabel(unit) {
       return unit?.isSpecialArea ? `${unit.specialAreaKind || 'Special Area'} ${unit.apt || ''}`.trim() : `Unit ${unit?.apt || ''}`;
     }
+    function quantitySearchTerm() {
+      return (document.getElementById('quantityUnitSearch')?.value || '').trim().toLowerCase().replace(/^(unit|apt|apartment|building|bldg)\s*/i, '');
+    }
+    function quantitySearchMatches(unit, term) {
+      const apt = String(unit.apt).toLowerCase();
+      return apt.startsWith(term) || apt.includes(term);
+    }
     function quantityVisibleUnits() {
       const building = document.getElementById('quantityBuildingSelect')?.value || '';
       const floor = document.getElementById('quantityFloorSelect')?.value || '';
-      const term = (document.getElementById('quantityUnitSearch')?.value || '').trim().toLowerCase();
-      return quantityAllUnits().filter(unit => (!building || String(unit.building) === building) && (!floor || String(unit.floor) === floor) && (!term || String(unit.apt).toLowerCase().startsWith(term)));
+      const term = quantitySearchTerm();
+      return quantityAllUnits().filter(unit => (!building || String(unit.building) === building) && (!floor || String(unit.floor) === floor) && (!term || quantitySearchMatches(unit, term)));
     }
     function quantityHandleUnitSearch() {
-      const input = document.getElementById('quantityUnitSearch'); const term = String(input?.value || '').trim().toLowerCase();
+      const input = document.getElementById('quantityUnitSearch'); const term = quantitySearchTerm();
       if (!term) { renderQuantityControl(); return; }
-      const building = document.getElementById('quantityBuildingSelect')?.value || '';
-      const candidates = quantityAllUnits().filter(unit => (!building || String(unit.building) === building) && String(unit.apt).toLowerCase().startsWith(term));
-      const exact = candidates.find(unit => String(unit.apt).toLowerCase() === term);
-      const floors = [...new Set(candidates.map(unit => String(unit.floor || '')))].filter(Boolean);
-      // Automatically change floor only when the search identifies one unit or
-      // one floor unambiguously; broad searches remain on the current floor.
-      if (exact || floors.length === 1) {
-        const floorSelect = document.getElementById('quantityFloorSelect');
-        const targetFloor = String((exact || candidates[0]).floor || '');
-        if (floorSelect && [...floorSelect.options].some(option => option.value === targetFloor)) floorSelect.value = targetFloor;
+      // Look in every building and floor; prefer exact, then prefix, then partial matches.
+      const all = quantityAllUnits();
+      const exact = all.filter(unit => String(unit.apt).toLowerCase() === term);
+      const prefix = all.filter(unit => String(unit.apt).toLowerCase().startsWith(term));
+      const pool = exact.length ? exact : (prefix.length ? prefix : all.filter(unit => quantitySearchMatches(unit, term)));
+      if (!pool.length) { renderQuantityControl(); return; }
+      // Keep the current building/floor when it already holds a match; otherwise jump to the first match.
+      const curB = document.getElementById('quantityBuildingSelect')?.value || '';
+      const curF = document.getElementById('quantityFloorSelect')?.value || '';
+      const target = pool.find(unit => String(unit.building) === curB && String(unit.floor) === curF) || pool.find(unit => String(unit.building) === curB) || pool[0];
+      const buildingSelect = document.getElementById('quantityBuildingSelect');
+      if (buildingSelect && String(target.building) !== curB && [...buildingSelect.options].some(o => o.value === String(target.building))) {
+        buildingSelect.value = String(target.building);
+        renderQuantityControl(); // floors depend on the building
       }
+      const floorSelect = document.getElementById('quantityFloorSelect');
+      if (floorSelect && [...floorSelect.options].some(o => o.value === String(target.floor || ''))) floorSelect.value = String(target.floor || '');
       renderQuantityControl();
+      const box = document.getElementById('quantityUnitSearch'); if (box && document.activeElement !== box) box.focus();
     }
     async function quantityPreviewDrawing(title, drawing) {
       const preview = drawing ? { ...drawing } : null;
