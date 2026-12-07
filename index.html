@@ -2814,8 +2814,8 @@ Object.assign(APP_TRANSLATIONS.en, {
           const scan = (get, N, M, vert) => { const raw = []; for (let a = 0; a < N; a++) { let s = -1, last = -1; for (let b = 0; b <= M; b++) { const on = b < M && get(a, b); if (on) { if (s < 0) s = b; last = b; } else if (s >= 0 && (b - last > GAP || b === M)) { if (last - s >= MIN) raw.push([a, s, last]); s = -1; } } }
             const used = new Array(raw.length).fill(false); for (let i = 0; i < raw.length; i++) { if (used[i]) continue; let [a, s, e] = raw[i], sa = a, n = 1; used[i] = true; for (let j = i + 1; j < raw.length; j++) { if (used[j]) continue; const r = raw[j]; if (r[0] - a > 4) break; if (r[1] <= e && r[2] >= s) { a = r[0]; s = Math.min(s, r[1]); e = Math.max(e, r[2]); sa += r[0]; n++; used[j] = true; } } segs.push({ v: vert, c: sa / n, s, e }); } };
           scan((y, x) => dark[y * W + x], H, W, false); scan((x, y) => dark[y * W + x], W, H, true);
-          let texts = [], panelTxt = false; try { const tc = await page.getTextContent(); let allT = ''; tc.items.forEach(i => { const t = String(i.str || '').trim(); allT += t + ' '; if (/^\d{1,2}(\s*[,\/&]\s*\d{1,2})?$/.test(t)) texts.push({ ck: t.replace(/\s*[,&]\s*/g, '/').replace(/\s/g, ''), x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); }); panelTxt = /panel\s*schedule|load\s*cent|\bCKT\b|\bBREAKER/i.test(allT); } catch (_) {}
-          const sm = document.createElement('canvas'); sm.width = 1400; sm.height = Math.round(1400 * H / W); sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height); return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs, texts, panel: panelTxt, img: sm.toDataURL('image/jpeg', .7) });
+          let texts = [], panelTxt = false, panelPos = null; try { const tc = await page.getTextContent(); let allT = ''; tc.items.forEach(i => { const t = String(i.str || '').trim(); allT += t + ' '; if (!panelPos && /LOAD\s*CENTER|^CENTER$|^PANEL\b/i.test(t)) panelPos = { x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }; if (/^\d{1,2}(\s*[,\/&]\s*\d{1,2})?$/.test(t)) texts.push({ ck: t.replace(/\s*[,&]\s*/g, '/').replace(/\s/g, ''), x: (i.transform[4] + (i.width || 0) / 2) / v0.width, y: 1 - (i.transform[5] + Math.abs(i.transform[3] || 8) * .35) / v0.height }); }); panelTxt = /panel\s*schedule|load\s*cent|\bCKT\b|\bBREAKER/i.test(allT); } catch (_) {}
+          const sm = document.createElement('canvas'); sm.width = 1400; sm.height = Math.round(1400 * H / W); sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height); return (WIRING3D_PLAN[type] = { W, H, wpt: v0.width, hpt: v0.height, segs, texts, panel: panelTxt, panelPos, img: sm.toDataURL('image/jpeg', .7) });
         } finally { try { pdf.destroy(); } catch (_) {} }
       } catch (e) { console.warn('plan read failed', e); return null; }
     }
@@ -2870,8 +2870,9 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function wiring3dGenericModel(type) {
       const store = quantityStore(), tpl = (store.templates || {})[type];
-      const mk = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false);
+      const mk = (((typeof quantityAiCache !== 'undefined' && quantityAiCache[type + '|Rough-In']) || {}).markers || []).filter(m => m.on !== false).slice();
       if (!tpl || !mk.length) return null;
+      if (!mk.some(m => /LOADCENTER|PANEL/i.test(m.cat || '')) && (WIRING3D_PLAN[type] || {}).panelPos) mk.push({ id: '__PANEL', cat: 'LOADCENTER', x: WIRING3D_PLAN[type].panelPos.x, y: WIRING3D_PLAN[type].panelPos.y, on: true });
       const sv = tpl.wiring3d || {}, asg = sv.assign || {}, len = Number(sv.len) > 5 ? Number(sv.len) : 28, AR = 1.2;
       const PAL = ['#e24b4a', '#ef9f27', '#1d9e75', '#7f77dd', '#378add', '#d4537e', '#639922', '#993C1D', '#534AB7', '#0F6E56', '#185FA5', '#BA7517', '#993556', '#5F5E5A'];
       const M = { GEN: true, CK: [], DD: [], CAB: {}, NAME: {}, HX: { 0: '#888780', FA: '#A32D2D' }, SW: {}, SWN: {}, LEG: {}, WL: [], OPEN: {}, ROOMS: [], HT: [], DCB: {}, ISL: { x1: 62, x2: 62, y1: 55, y2: 55 }, BAL: [0, 0, 0, 0], len, OPTS: [], CATS: {} };
@@ -2907,7 +2908,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         src.push([id, Math.round(62 + fx * 27.5), Math.round(55 + fy * 27.5), t, 0, kd].join(','));
       });
       walls.forEach((w, i) => { const c = w.v ? 62 + (w.c - ox) * 27.5 : 55 + (w.c - oy) * 27.5, a = (w.v ? 55 + (w.s - oy) * 27.5 : 62 + (w.s - ox) * 27.5), b = (w.v ? 55 + (w.e - oy) * 27.5 : 62 + (w.e - ox) * 27.5); M.WL.push(['W' + i, w.v ? 'v' : 'h', c, a, b]); wf = Math.max(wf, w.v ? w.c - ox : w.e - ox); hf = Math.max(hf, w.v ? w.e - oy : w.c - oy); });
-      if (!hasP) return { ERR: 'No panel (load center) in the Rough-In count for ' + type + '.' };
+      if (!hasP) return { ERR: 'No panel (load center) in the Rough-In count for ' + type + ', and no "LOAD CENTER" label was found in the PDF text. Add the load center to the Rough-In count.' };
       M.SRC = src.join(';'); M.FLOOR = [(wf + 1) * 27.5, (hf + 1) * 27.5]; M.C = [(wf + 1) / 2, (hf + 1) / 2];
       M.BOXES = mk.map(m => ({ id: m.id, cat: String(m.cat || ''), a: asg[m.id] || '' }));
       return M;
