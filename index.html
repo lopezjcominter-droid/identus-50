@@ -2911,7 +2911,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         let t, kd;
         if (!hasP && /LOADCENTER|PANEL/i.test(cat)) { t = 'PANEL'; kd = 'p'; hasP = true; }
         else if (/ROUND|PANCAKE|FAN|FIXTURE|LIGHT/i.test(cat)) { t = 'LF'; kd = 'c'; }
-        else { kd = walls.length ? 'w' : 'u'; t = devClass(m) || (a && /LIGHT/i.test(M.NAME[a] || '') ? 'SW' : /GFCI/i.test(cat) ? 'GFCI' : 'DUPLEX'); if (a && /KITCHEN|\bKIT\b/i.test(M.NAME[a] || '') && t !== 'SW') M.HT.push(id); }
+        else { kd = walls.length ? 'w' : 'u'; t = devClass(m) || (/GFCI/i.test(cat) ? 'GFCI' : 'DUPLEX'); if (a && /KITCHEN|\bKIT\b/i.test(M.NAME[a] || '') && t !== 'SW') M.HT.push(id); }
         if (a === 'FA') { t = 'SMOKE'; kd = 'd'; }
         if (a && kd !== 'p') M.DCB[id] = a;
         M.CATS[cat] = (M.CATS[cat] || 0) + 1;
