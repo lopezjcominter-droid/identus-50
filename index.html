@@ -796,11 +796,6 @@
           <label class="form-label">Building</label>
           <select class="form-select" id="eventBuilding" required>
             <option value="">Select a building</option>
-            <option value="Building 1">Building 1</option>
-            <option value="Building 2">Building 2</option>
-            <option value="Building 3">Building 3</option>
-            <option value="Clubhouse">Clubhouse</option>
-            <option value="Parking">Parking</option>
           </select>
         </div>
 
@@ -13320,7 +13315,25 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
     }
 
     // Punch List Functions
+    async function punchDeleteAll() {
+      if (window.userRole !== 'admin') { alert('Admins only.'); return; }
+      if (!confirm(`Delete ALL ${punchlist.length} Punch List events of this project? This cannot be undone.`)) return;
+      try {
+        if (sbClient && PROJECT_ID) { const { error } = await sbClient.from('punch_list').delete().eq('project_id', PROJECT_ID); if (error) throw error; }
+        punchlist = []; try { localStorage.setItem('local_punchlist', '[]'); } catch (_) {}
+        renderPunchlist(); updateMetrics(); updateCharts();
+        if (typeof toast === 'function') toast('All Punch List events deleted');
+      } catch (err) { if (typeof toast === 'function') toast('❌ Could not delete: ' + (err.message || 'Supabase error')); }
+    }
+    function punchFillBuildings(selected) {
+      const sel = document.getElementById('eventBuilding'); if (!sel) return;
+      const names = [...new Set((Array.isArray(data) ? data : []).map(u => String(u.building || '').trim()).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      if (selected && !names.includes(selected)) names.push(selected);
+      sel.innerHTML = '<option value="">Select a building</option>' + names.map(n => `<option value="${String(n).replace(/"/g, '&quot;')}">${String(n).replace(/</g, '&lt;')}</option>`).join('');
+    }
     function openCreateEventModal() {
+      punchFillBuildings('');
       document.getElementById('eventBuilding').value = '';
       document.getElementById('eventLocation').value = '';
       document.getElementById('eventDescription').value = '';
@@ -13518,7 +13531,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         // Empty punchlist - nothing to show
       }
 
-      let html = `<div class="punch-filters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><select id="punchStatusFilter" class="form-select" style="max-width:180px"><option value="All">All Statuses</option><option value="Open">Open</option><option value="Pending Review">Pending Review</option><option value="Closed">Completed</option></select><input id="punchUnitSearch" class="form-input" style="max-width:220px" placeholder="Search unit..."></div>`;
+      let html = `<div class="punch-filters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><select id="punchStatusFilter" class="form-select" style="max-width:180px"><option value="All">All Statuses</option><option value="Open">Open</option><option value="Pending Review">Pending Review</option><option value="Closed">Completed</option></select><input id="punchUnitSearch" class="form-input" style="max-width:220px" placeholder="Search unit...">${window.userRole === 'admin' && punchlist.length ? '<button type="button" class="btn btn-danger" style="margin-left:auto" onclick="punchDeleteAll()">Delete all events</button>' : ''}</div>`;
       const statusFilter = window._punchStatusFilter || 'All';
       const unitQuery = (window._punchUnitQuery || '').trim().toLowerCase();
       const visiblePunchlist = punchlist.filter(item => {
@@ -13526,7 +13539,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         const normalizedStatus = normalizePunchStatus(item.status);
         if (item.status !== normalizedStatus) item.status = normalizedStatus;
         return (statusFilter === 'All' || normalizedStatus === statusFilter)
-          && (!unitQuery || String(item.location || '').toLowerCase().startsWith(unitQuery));
+          && (!unitQuery || [item.location, item.building, item.description, item.type, item.assignee].some(v => String(v || '').toLowerCase().includes(unitQuery)));
       });
       visiblePunchlist.forEach((item) => {
         const idx = punchlist.indexOf(item);
@@ -13788,6 +13801,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
 
     function editEvent(idx) {
       const item = punchlist[idx];
+      punchFillBuildings(item.building);
       document.getElementById('eventBuilding').value = item.building;
       document.getElementById('eventLocation').value = item.location;
       document.getElementById('eventDescription').value = item.description;
@@ -13881,7 +13895,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         setTimeout(() => { updateMetrics(); updateCharts(); }, 0);
 
         try {
-          if (sbClient && eventToDelete.id) {
+          if (sbClient && eventToDelete.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(eventToDelete.id))) {
             const { error } = await sbClient.from('punch_list').delete().eq('id', eventToDelete.id);
             if (error) throw error;
           }
