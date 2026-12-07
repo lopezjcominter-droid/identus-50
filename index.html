@@ -801,7 +801,7 @@
 
         <div class="form-group">
           <label class="form-label">Location/Unit</label>
-          <input type="text" class="form-input" id="eventLocation" placeholder="e.g., Unit 101" required>
+          <input type="text" class="form-input" id="eventLocation" placeholder="e.g., Unit 101 (type to search)" list="eventUnitList" autocomplete="off" required><datalist id="eventUnitList"></datalist>
         </div>
 
         <div class="form-group">
@@ -13330,6 +13330,14 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         if (typeof toast === 'function') toast('All Punch List events deleted');
       } catch (err) { if (typeof toast === 'function') toast('❌ Could not delete: ' + (err.message || 'Supabase error')); }
     }
+    function punchFillUnitList() {
+      const dl = document.getElementById('eventUnitList'); if (!dl) return;
+      const b = document.getElementById('eventBuilding')?.value || '';
+      const units = (Array.isArray(data) ? data : []).filter(u => !b || String(u.building) === b);
+      dl.innerHTML = units.map(u => `<option value="${String(u.apt).replace(/"/g, '&quot;')}">${[u.building, u.floor && ('Floor ' + u.floor)].filter(Boolean).join(' · ')}</option>`).join('');
+    }
+    document.getElementById('eventBuilding')?.addEventListener('change', punchFillUnitList);
+    document.getElementById('eventLocation')?.addEventListener('focus', punchFillUnitList);
     function punchFillBuildings(selected) {
       const sel = document.getElementById('eventBuilding'); if (!sel) return;
       const names = [...new Set((Array.isArray(data) ? data : []).map(u => String(u.building || '').trim()).filter(Boolean))]
