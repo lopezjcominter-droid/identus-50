@@ -15128,5 +15128,24 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
   window.addEventListener('load',()=>{[600,1200,2500,4000,7000].forEach(t=>setTimeout(clearAuto,t));});
 })();
 </script>
+<script>
+/* Keep the browser's password/email autofill off every search box. */
+(function () {
+  function isSearch(el) { return el.tagName === 'INPUT' && (el.type === 'search' || /search|filter/i.test((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || ''))) && el.type !== 'password' && el.type !== 'file' && el.type !== 'checkbox' && el.type !== 'radio' && el.type !== 'date'; }
+  function harden(el) {
+    if (el._noFill) return; el._noFill = true;
+    el.setAttribute('autocomplete', 'off'); el.setAttribute('data-lpignore', 'true'); el.setAttribute('data-1p-ignore', 'true'); el.setAttribute('data-form-type', 'other');
+    el.setAttribute('name', 'q-' + (el.id || Math.random().toString(36).slice(2, 8)));
+    if (el.type === 'search') { el.setAttribute('inputmode', 'search'); }
+    // Chrome only offers saved logins to fields that are editable on load: unlock on first touch.
+    el.setAttribute('readonly', '');
+    const unlock = () => { el.removeAttribute('readonly'); };
+    el.addEventListener('focus', unlock, { once: true }); el.addEventListener('pointerdown', unlock, { once: true }); el.addEventListener('touchstart', unlock, { once: true, passive: true });
+  }
+  function scan(root) { (root.querySelectorAll ? root.querySelectorAll('input') : []).forEach(el => { if (isSearch(el)) harden(el); }); }
+  function start() { scan(document); new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) { if (isSearch(n)) harden(n); scan(n); } }))).observe(document.body, { childList: true, subtree: true }); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
 </body>
 </html>
