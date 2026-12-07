@@ -3093,7 +3093,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         }
         return o;
       });
-      if (M.GEN) { M.LEG = {}; const sws = B.filter(b => /^SW/.test(b.t) && b.c); B.filter(b => b.k === 'c' && b.c).forEach(f => { let best = null, bd = 1e9; sws.forEach(q => { if (q.c !== f.c) return; const d = Math.hypot(q.x - f.x, q.y - f.y); if (d < bd) { bd = d; best = q; } }); if (best) (M.LEG[best.id] = M.LEG[best.id] || []).push(f.id); }); }
+      if (M.GEN) { M.LEG = {}; const ck = b => b.dc || b.c, sws = B.filter(b => /^SW/.test(b.t) && ck(b)); B.filter(b => b.k === 'c' && ck(b)).forEach(f => { let best = null, bd = 1e9; sws.forEach(q => { if (ck(q) !== ck(f)) return; const d = Math.hypot(q.x - f.x, q.y - f.y); if (d < bd) { bd = d; best = q; } }); if (best) (M.LEG[best.id] = M.LEG[best.id] || []).push(f.id); }); }
       const LIT = new Set(Object.values(M.LEG).flat());
       const PAN = B.find(b => b.k === 'p'), BY = id => B.find(b => b.id === id), ALL = [...M.CK, ...M.DD];
       const cost = (a, b) => {
@@ -3106,7 +3106,15 @@ Object.assign(APP_TRANSLATIONS.en, {
       const chain = (N, tag) => { const E = [], left = new Set(N.map((_, i) => i)); let cur = 0; left.delete(0); while (left.size) { let best = null; left.forEach(j => { const [t, d] = cost(N[cur], N[j]); if (!best || d < best.d) best = { j, t, d }; }); if (!best || best.d > 1e8) break; E.push({ a: N[cur], b: N[best.j], t: best.t, d: best.d, g: tag }); cur = best.j; left.delete(best.j); } return E; };
       const mst = (N, tag) => { const E = [], inT = new Set([0]); while (inT.size < N.length) { let best = null; for (const i of inT) for (let j = 0; j < N.length; j++) { if (inT.has(j)) continue; const [t, d] = cost(N[i], N[j]); if (!best || d < best.d) best = { i, j, t, d }; } if (!best || best.d > 1e8) break; E.push({ a: N[best.i], b: N[best.j], t: best.t, d: best.d, g: tag }); inT.add(best.j); } return E; };
       const route = c => {
-        if (typeof c === 'string') { const N = [PAN, ...B.filter(b => b.dc === c)]; return { N, E: M.GEN ? chain(N, 'f') : mst(N, 'f') }; }
+        if (typeof c === 'string') {
+          if (M.GEN && c !== 'FA') {
+            const N = [PAN, ...B.filter(b => b.dc === c && b.k !== 'a' && !LIT.has(b.id))], E = chain(N, 'f');
+            const T = N.filter(b => /^SW[34]$/.test(b.t)); if (T.length > 1) chain(T, '3').forEach(e => E.push(e));
+            N.filter(b => M.LEG[b.id]).forEach(sw => { const L = M.LEG[sw.id].map(BY).filter(b => b && b.dc === c); if (L.length) mst([sw, ...L], 'l').forEach(e => E.push(e)); });
+            return { N: [...N, ...B.filter(b => b.dc === c && LIT.has(b.id))], E };
+          }
+          const N = [PAN, ...B.filter(b => b.dc === c)]; return { N, E: M.GEN ? chain(N, 'f') : mst(N, 'f') };
+        }
         const N = [PAN, ...B.filter(b => b.c === c && b.k !== 'd' && b.k !== 'p' && b.k !== 'a' && !LIT.has(b.id))]; const E = mst(N, 'f');
         if (M.GEN) { const T = N.filter(b => /^SW[34]$/.test(b.t)); if (T.length > 1) chain(T, '3').forEach(e => E.push(e)); }
         N.filter(b => M.LEG[b.id]).forEach(s => { const L = M.LEG[s.id].map(BY).filter(b => b && b.c === c); if (L.length) mst([s, ...L], 'l').forEach(e => E.push(e)); });
@@ -3154,7 +3162,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         ALL.forEach(c => { const s = ST[c]; h += `<tr data-c="${c}" style="border-top:1px solid #E2E8F0;cursor:pointer;text-align:right;${sel === String(c) ? 'background:#F1F5F9;' : ''}"><td style="text-align:left;padding:5px"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${M.HX[c]};margin-right:6px"></span>${c} <span style="color:#64748B;font-size:11px">${wiring3dEsc(M.NAME[c])}</span></td><td style="text-align:left">${M.CAB[c]}${s.th ? ' + ' + TC(c) : ''}</td><td${M.QTY && M.QTY[c] != null && M.QTY[c] !== s.n ? ' style="color:#B45309;font-weight:600" title="Wiring checklist says ' + M.QTY[c] + ' boxes"' : ''}>${s.n}${M.QTY && M.QTY[c] != null && M.QTY[c] !== s.n ? '/' + M.QTY[c] + ' ⚠' : ''}</td><td>${(s.w + s.c + s.f).toFixed(0)}</td><td>${s.l.toFixed(0)}</td><td>${s.th.toFixed(0)}</td><td>${s.n ? s.t.toFixed(0) + ' ft' : 'n/a'}</td></tr>`; });
         const by = {}; ALL.forEach(c => { const s = ST[c]; by[M.CAB[c]] = (by[M.CAB[c]] || 0) + s.t - s.th * 1.1; if (s.th) by[TC(c)] = (by[TC(c)] || 0) + s.th * 1.1; });
         h += `<tr style="border-top:2px solid #CBD5E1;font-weight:600;"><td colspan="6" style="padding:6px 5px">${Object.entries(by).map(([k, v]) => 'NM-B ' + k + ': ' + Math.ceil(v) + ' ft').join(' · ')}</td><td style="text-align:right">${Math.ceil(GT)} ft</td></tr></table>`;
-        { const tot = (M.BOXES || []).length, wiredN = B.filter(b => b.k !== 'p' && b.c).length; if (tot && wiredN < tot) h = h.replace('</table>', `<tr><td colspan="7" style="padding:6px 5px;color:#B45309;font-size:11px">⚠ ${tot - wiredN} of ${tot} Rough-In boxes have no circuit — they are NOT wired. Assign them in the Wiring tab.</td></tr></table>`); }
+        { const tot = (M.BOXES || []).length, wiredN = B.filter(b => b.k !== 'p' && (b.dc || b.c)).length; if (tot && wiredN < tot) h = h.replace('</table>', `<tr><td colspan="7" style="padding:6px 5px;color:#B45309;font-size:11px">⚠ ${tot - wiredN} of ${tot} Rough-In boxes have no circuit — they are NOT wired. Assign them in the Wiring tab.</td></tr></table>`); }
         const t = body.querySelector('#w3dTbl'); t.innerHTML = h; t.querySelectorAll('tr[data-c]').forEach(r => r.onclick = () => setSel(r.dataset.c === sel ? '0' : r.dataset.c));
       };
       const sumBar = () => {
