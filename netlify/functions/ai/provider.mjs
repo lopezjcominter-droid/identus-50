@@ -28,8 +28,23 @@ export const DEFAULT_CHAT_MODEL = IS_GEMINI ? (process.env.GEMINI_MODEL || 'gemi
 // The chat's search must use the same "fingerprints" as the reading.
 export const DEFAULT_EMBED_MODEL = READ.embedModel;
 // Small differences between the two services.
+// GPT-6 / o-series are reasoning models: they reject temperature, seed and
+// max_tokens, and need room for their thinking tokens. gpt-4.1-mini and the
+// other classic models are NOT matched, so they go through untouched.
+export const isReasoningModel = (model) => /^(gpt-[6-9]|o\d)/i.test(String(model || ''));
 export function adaptPayload(path, payload, isGemini = IS_GEMINI) {
-  if (!isGemini) return payload;
+  if (!isGemini) {
+    if (path.startsWith('chat/') && isReasoningModel(payload?.model)) {
+      const q = { ...payload };
+      delete q.temperature; delete q.seed; delete q.top_p;
+      const wanted = q.max_completion_tokens || (q.max_tokens ? q.max_tokens * 4 : 0);
+      delete q.max_tokens;
+      if (wanted) q.max_completion_tokens = Math.max(1500, wanted);
+      q.reasoning_effort = q.reasoning_effort || process.env.OPENAI_CHAT_EFFORT || 'low';
+      return q;
+    }
+    return payload;
+  }
   const p = { ...payload };
   if (path.startsWith('chat/')) {
     delete p.seed;
