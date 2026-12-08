@@ -4404,27 +4404,41 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityUnitLabel(unit) {
       return unit?.isSpecialArea ? `${unit.specialAreaKind || 'Special Area'} ${unit.apt || ''}`.trim() : `Unit ${unit?.apt || ''}`;
     }
+    function quantitySearchTerm() {
+      return (document.getElementById('quantityUnitSearch')?.value || '').trim().toLowerCase().replace(/^(unit|apt|apartment|building|bldg)\s*/i, '');
+    }
+    function quantitySearchMatches(unit, term) {
+      const apt = String(unit.apt).toLowerCase();
+      return apt.startsWith(term) || apt.includes(term);
+    }
     function quantityVisibleUnits() {
       const building = document.getElementById('quantityBuildingSelect')?.value || '';
       const floor = document.getElementById('quantityFloorSelect')?.value || '';
-      const term = (document.getElementById('quantityUnitSearch')?.value || '').trim().toLowerCase();
-      return quantityAllUnits().filter(unit => (!building || String(unit.building) === building) && (!floor || String(unit.floor) === floor) && (!term || String(unit.apt).toLowerCase().startsWith(term)));
+      const term = quantitySearchTerm();
+      return quantityAllUnits().filter(unit => (!building || String(unit.building) === building) && (!floor || String(unit.floor) === floor) && (!term || quantitySearchMatches(unit, term)));
     }
     function quantityHandleUnitSearch() {
-      const input = document.getElementById('quantityUnitSearch'); const term = String(input?.value || '').trim().toLowerCase();
+      const input = document.getElementById('quantityUnitSearch'); const term = quantitySearchTerm();
       if (!term) { renderQuantityControl(); return; }
-      const building = document.getElementById('quantityBuildingSelect')?.value || '';
-      const candidates = quantityAllUnits().filter(unit => (!building || String(unit.building) === building) && String(unit.apt).toLowerCase().startsWith(term));
-      const exact = candidates.find(unit => String(unit.apt).toLowerCase() === term);
-      const floors = [...new Set(candidates.map(unit => String(unit.floor || '')))].filter(Boolean);
-      // Automatically change floor only when the search identifies one unit or
-      // one floor unambiguously; broad searches remain on the current floor.
-      if (exact || floors.length === 1) {
-        const floorSelect = document.getElementById('quantityFloorSelect');
-        const targetFloor = String((exact || candidates[0]).floor || '');
-        if (floorSelect && [...floorSelect.options].some(option => option.value === targetFloor)) floorSelect.value = targetFloor;
+      // Look in every building and floor; prefer exact, then prefix, then partial matches.
+      const all = quantityAllUnits();
+      const exact = all.filter(unit => String(unit.apt).toLowerCase() === term);
+      const prefix = all.filter(unit => String(unit.apt).toLowerCase().startsWith(term));
+      const pool = exact.length ? exact : (prefix.length ? prefix : all.filter(unit => quantitySearchMatches(unit, term)));
+      if (!pool.length) { renderQuantityControl(); return; }
+      // Keep the current building/floor when it already holds a match; otherwise jump to the first match.
+      const curB = document.getElementById('quantityBuildingSelect')?.value || '';
+      const curF = document.getElementById('quantityFloorSelect')?.value || '';
+      const target = pool.find(unit => String(unit.building) === curB && String(unit.floor) === curF) || pool.find(unit => String(unit.building) === curB) || pool[0];
+      const buildingSelect = document.getElementById('quantityBuildingSelect');
+      if (buildingSelect && String(target.building) !== curB && [...buildingSelect.options].some(o => o.value === String(target.building))) {
+        buildingSelect.value = String(target.building);
+        renderQuantityControl(); // floors depend on the building
       }
+      const floorSelect = document.getElementById('quantityFloorSelect');
+      if (floorSelect && [...floorSelect.options].some(o => o.value === String(target.floor || ''))) floorSelect.value = String(target.floor || '');
       renderQuantityControl();
+      const box = document.getElementById('quantityUnitSearch'); if (box && document.activeElement !== box) box.focus();
     }
     async function quantityPreviewDrawing(title, drawing) {
       const preview = drawing ? { ...drawing } : null;
@@ -4966,7 +4980,14 @@ Object.assign(APP_TRANSLATIONS.en, {
     let quantityFloorDetailTimer = null, quantityFloorDetailTask = null, quantityFloorDragged = false;
     const quantityFloorPageCache = new Map();
     function quantityFloorMedia() { return document.querySelector('#quantityFloorPlanBoard .quantity-plan-media'); }
+    let quantityFloorFrame = 0;
     function quantityFloorApplyView(planKey) {
+      // Wheel/pointer events fire faster than the screen refreshes: draw once per frame.
+      if (planKey !== quantityFloorViewKey || !quantityFloorViewKey) return quantityFloorApplyViewNow(planKey);
+      if (quantityFloorFrame) return;
+      quantityFloorFrame = requestAnimationFrame(() => { quantityFloorFrame = 0; quantityFloorApplyViewNow(quantityFloorViewKey); });
+    }
+    function quantityFloorApplyViewNow(planKey) {
       const board = document.getElementById('quantityFloorPlanBoard'); const media = quantityFloorMedia();
       if (!board || !media) return;
       if (planKey !== quantityFloorViewKey) { quantityFloorViewKey = planKey; quantityFloorZoom = 1; quantityFloorPanX = 0; quantityFloorPanY = 0; }
@@ -5046,7 +5067,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       }
       return quantityFloorPageCache.get(key);
     }
-    function quantityFloorScheduleDetail() { clearTimeout(quantityFloorDetailTimer); quantityFloorDetailTimer = setTimeout(quantityFloorRenderDetail, 180); }
+    function quantityFloorScheduleDetail() { clearTimeout(quantityFloorDetailTimer); quantityFloorDetailTimer = setTimeout(quantityFloorRenderDetail, 220); }
     async function quantityFloorRenderDetail() {
       const board = document.getElementById('quantityFloorPlanBoard'); const media = quantityFloorMedia(); const base = media?.querySelector('canvas.quantity-pdf-canvas');
       try { quantityFloorDetailTask?.cancel(); } catch (_) {}
@@ -5574,6 +5595,11 @@ Object.assign(APP_TRANSLATIONS.en, {
       [zoomOut, label, zoomIn, reset, hand].forEach(control => zoomGroup.appendChild(control));
       if (clear) controls.insertBefore(zoomGroup, clear); else controls.appendChild(zoomGroup);
     }
+    let quantityDrawingFrame = 0;
+    function quantityApplyDrawingViewSoon() {
+      if (quantityDrawingFrame) return;
+      quantityDrawingFrame = requestAnimationFrame(() => { quantityDrawingFrame = 0; quantityApplyDrawingView(); });
+    }
     function quantityApplyDrawingView() {
       quantityEnsureDrawingTools();
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage');
@@ -5898,7 +5924,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (Math.abs(dx) + Math.abs(dy) > 2) quantityDrawingDrag.moved = true;
       quantityDrawingPanX += dx; quantityDrawingPanY += dy;
       quantityDrawingDrag.x = event.clientX; quantityDrawingDrag.y = event.clientY;
-      quantityApplyDrawingView();
+      quantityApplyDrawingViewSoon();
     }
     function quantityDrawingPointerUp(event) {
       if (!quantityDrawingDrag) {
@@ -15112,6 +15138,25 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
   const start=()=>{scan(document);new MutationObserver(m=>m.forEach(r=>r.addedNodes.forEach(n=>{if(n.nodeType===1){harden(n);scan(n);}}))).observe(document.body,{childList:true,subtree:true});};
   if(document.body)start();else document.addEventListener('DOMContentLoaded',start);
   window.addEventListener('load',()=>{[600,1200,2500,4000,7000].forEach(t=>setTimeout(clearAuto,t));});
+})();
+</script>
+<script>
+/* Keep the browser's password/email autofill off every search box. */
+(function () {
+  function isSearch(el) { return el.tagName === 'INPUT' && (el.type === 'search' || /search|filter/i.test((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || ''))) && el.type !== 'password' && el.type !== 'file' && el.type !== 'checkbox' && el.type !== 'radio' && el.type !== 'date'; }
+  function harden(el) {
+    if (el._noFill) return; el._noFill = true;
+    el.setAttribute('autocomplete', 'off'); el.setAttribute('data-lpignore', 'true'); el.setAttribute('data-1p-ignore', 'true'); el.setAttribute('data-form-type', 'other');
+    el.setAttribute('name', 'q-' + (el.id || Math.random().toString(36).slice(2, 8)));
+    if (el.type === 'search') { el.setAttribute('inputmode', 'search'); }
+    // Chrome only offers saved logins to fields that are editable on load: unlock on first touch.
+    el.setAttribute('readonly', '');
+    const unlock = () => { el.removeAttribute('readonly'); };
+    el.addEventListener('focus', unlock, { once: true }); el.addEventListener('pointerdown', unlock, { once: true }); el.addEventListener('touchstart', unlock, { once: true, passive: true });
+  }
+  function scan(root) { (root.querySelectorAll ? root.querySelectorAll('input') : []).forEach(el => { if (isSearch(el)) harden(el); }); }
+  function start() { scan(document); new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) { if (isSearch(n)) harden(n); scan(n); } }))).observe(document.body, { childList: true, subtree: true }); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 </script>
 </body>
