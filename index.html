@@ -1909,8 +1909,9 @@ Object.assign(APP_TRANSLATIONS.en, {
       // Quantity Control data and contours are saved in quantity_area_states.
       const quantityAreaByKey = new Map(quantitySpecialAreasForSave().map(area => [`${area.building}::${area.floor}::${area.apt}`, area]));
       const areaPayloads = new Map();
+      let contoursNotSaved = 0;
       Object.entries(store.contours || {}).forEach(([planKey, shapes]) => {
-        const plan = store.sitePlans?.[planKey]; if (!plan?.id) return;
+        const plan = store.sitePlans?.[planKey]; if (!plan?.id) { contoursNotSaved += Object.keys(shapes || {}).length; return; }
         const [building, floor] = planKey.split('::');
         Object.entries(shapes || {}).forEach(([apt, points]) => {
           const unit = (Array.isArray(data) ? data : []).find(item => String(item.apt) === String(apt) && String(item.building) === building && String(item.floor) === floor);
@@ -1919,6 +1920,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             const area = quantityAreaByKey.get(`${building}::${floor}::${apt}`);
             if (area) { const entry = areaPayloads.get(area.key) || { contours: {} }; entry.contours[planKey] = normalized; areaPayloads.set(area.key, entry); }
           }
+          if (!unit?.id && normalized.length >= 3 && !quantityAreaByKey.get(`${building}::${floor}::${apt}`)) contoursNotSaved++;
           if (!unit?.id || normalized.length < 3) return;
           contourRows.push({ project_id: projectId, floor_plan_id: plan.id, unit_id: unit.id, unit_label: String(apt), points: normalized, updated_at: new Date().toISOString() });
         });
@@ -1939,7 +1941,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         });
       });
       const areaRows = [...areaPayloads.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([areaKey, payload]) => ({ project_id: projectId, area_key: areaKey, payload: { state: payload.state || null, unitType: payload.unitType || '', contours: payload.contours || {} }, updated_at: new Date().toISOString() }));
-      return { templates, planRows, unitRows, revisions, contourRows, areaRows, unsavedSystems };
+      return { templates, planRows, unitRows, revisions, contourRows, areaRows, unsavedSystems, contoursNotSaved };
     }
     function quantitySpecialAreasForSave() {
       return (typeof quantityAllUnits === 'function' ? quantityAllUnits() : []).filter(unit => unit.isSpecialArea).map(unit => ({ ...unit, key: `${unit.building}::${unit.floor}::${unit.apt}`, unitKey: quantityUnitKey(unit) }));
@@ -2095,7 +2097,14 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!accessToken) throw new Error('Your session has expired. Sign in again to save Quantity Control data.');
       return { apikey: SUPABASE_KEY, Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' };
     }
+    let quantityLastSaveWarning = 0;
+    function quantityWarnNotSaved(message) {
+      if (Date.now() - quantityLastSaveWarning < 30000) return;
+      quantityLastSaveWarning = Date.now();
+      try { quantitySuccessToast(message); } catch (_) {}
+    }
     async function quantityPersistRemoteStore(store) {
+      if (!quantityUsesLocalStorage() && sbClient && !quantityRemoteReady) quantityWarnNotSaved('⚠️ Changes are not in the cloud yet: Quantity Control is still loading. Keep this tab open and try again in a moment.');
       if (quantityUsesLocalStorage() || !sbClient || !quantityRemoteReady) return;
       try {
         const headers = await quantityAuthHeaders();
@@ -2116,7 +2125,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             } catch (_) {}
           }
         }
-        const { templates, planRows, unitRows, revisions, contourRows, areaRows, unsavedSystems } = quantityBuildRemoteRows(store);
+        const { templates, planRows, unitRows, revisions, contourRows, areaRows, unsavedSystems, contoursNotSaved } = quantityBuildRemoteRows(store);
         if (unsavedSystems.size && !quantityLegacySystemWarningShown) {
           quantityLegacySystemWarningShown = true;
           quantitySuccessToast(`⚠️ ${[...unsavedSystems].join(', ')} changes are kept only on this screen until the Quantity system migration is applied in Supabase. Rough-In is saved normally.`, 9000);
@@ -2144,6 +2153,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             if (after.rows.length) await quantityRemoteWrite('quantity_installed_marks', headers, after.rows);
           })());
         });
+        if (contoursNotSaved > 0) quantityWarnNotSaved(`⚠️ ${contoursNotSaved} contour(s) could not be saved to the cloud (their unit or floor plan was not found). They stay only in this browser.`);
         const contourKey = row => `${row.floor_plan_id}::${row.unit_id}`;
         const contourDiff = quantityChangedRows(contourRows, 'contours', contourKey);
         if (canManage) {
@@ -2715,7 +2725,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     function quantityOpenChecklistTemplate(type, system) {
       quantityAiHydrate();
       if (!quantityIsAdmin()) return;
-      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); } catch (_) {}
+      try { const prevType = quantityChecklistTemplateType; if (prevType && quantityChecklistTemplateMode === 'template' && document.getElementById('quantityTemplateChecklistRows')) { const cur = quantityAiChecklistRows().map(l => ({ description: l.desc, takeoff: Number(l.input?.value) || 0 })); if (cur.some(l => l.takeoff > 0)) quantityChecklistDrafts[`${prevType}|${quantityChecklistTemplateSystem}`] = cur; } } catch (_) {}
       quantityChecklistTemplateType = String(type || '').trim().toUpperCase();
       quantityChecklistTemplateSystem = QUANTITY_SYSTEMS.includes(system) ? system : 'Rough-In';
       quantityChecklistTemplateMode = 'template';
@@ -2736,6 +2746,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const draftRows = quantityChecklistDrafts[`${quantityChecklistTemplateType}|${tplSystem}`];
       let rows = draftRows || quantityModelSystemChecklist(template, tplSystem);
       if (!draftRows && !rows.some(l => Number(l?.takeoff) > 0)) rows = []; // nothing written yet: start empty, the AI count fills it
+      if (!rows.some(l => Number(l?.takeoff) > 0)) { const c = quantityAiCache[`${quantityChecklistTemplateType}|${tplSystem}`]; const ls = c && Array.isArray(c.markers) && c.markers.length ? quantityPlanLinesFrom(c.markers, tplSystem) : []; if (ls.length) rows = ls; } // a counted tab always shows its counted lines
       quantityRenderChecklistTemplateRows(rows);
       const systemPicker = document.createElement('div');
       systemPicker.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
@@ -2759,7 +2770,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (!ownSaved) {
         const note = document.createElement('div');
         note.style.cssText = 'padding:8px 10px;margin-bottom:10px;border:1px solid #FCD34D;border-radius:8px;background:#FFFBEB;color:#92400E;font-size:12px;';
-        note.innerHTML = `<strong>Not saved yet.</strong> These lines are a copy of the Rough-In checklist to get you started. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
+        note.innerHTML = `<strong>Not saved yet.</strong> Counted lines stay here as a draft. Nothing is applied to ${officialFinalEscape(tplSystem)} until you press <strong>Save checklist</strong>.`;
         content.prepend(note);
       }
       content.prepend(systemPicker); quantityRefreshTabStatus();
@@ -3003,7 +3014,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         const store = quantityStore(); const template = store.templates?.[type];
         // Active tabs = tabs with a drawing; tabs sharing the same drawing are read together.
         const plans = new Map(); const keyOf = d => String(d.storagePath || d.storage_path || (d.dataUrl || '').slice(0, 300) || d.name || '');
-        const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && quantityModelSystemDrawing(template, sys));
+        const roughDrawing = !!quantityModelSystemDrawing(template, 'Rough-In'); const systems = quantitySetupSystems().filter(sys => sys !== 'Wiring' && (quantityModelSystemDrawing(template, sys) || roughDrawing));
         if (!systems.includes(current)) { if (!quantityModelSystemDrawing(template, 'Rough-In')) throw new Error('This model has no drawing yet.'); systems.push(current); }
         systems.forEach(sys => { const d = quantityModelSystemDrawing(template, sys) || quantityModelSystemDrawing(template, 'Rough-In'); const k = keyOf(d); if (!plans.has(k)) plans.set(k, { drawing: d, tabs: [] }); plans.get(k).tabs.push(sys); });
         if (!projectProfileComplete()) throw new Error('Answer the Project profile questions first (Project Setup → Project profile). The AI needs them to count correctly.');
@@ -3051,6 +3062,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             }
           });
         }
+        quantityAiPersist();
         if (!currentDone) throw new Error(`Nothing was read for the ${current} tab.`);
         quantityAiReview = { type, system: current, rows: {}, at, verified: false }; quantityAiLastTotals = currentDone.totals;
         quantityPlanSetMarkers(currentDone.markers); quantityAiCache[`${type}|${current}`].markers = quantityPlan.markers; quantityPlan.hidden = {}; quantityPlanFill(current); quantityPlanRenderMarks(); quantityPlanVerifyButton();
