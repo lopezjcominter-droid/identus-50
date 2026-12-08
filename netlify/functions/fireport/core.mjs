@@ -130,10 +130,10 @@ async function buildReportOnce(projectId, settings, now, opts) {
   // Download every photo at once (one by one was too slow for big projects).
   PHOTO_PX = opts.px;
   const filename0 = `${name.replace(/[^\w]+/g, '_')}_Field_Issues_${new Date(now).toISOString().slice(0, 10)}.pdf`;
-  const pdfKey = `fi-reports/${projectId}/${sha1(JSON.stringify({ v: 3, opts, date, tz, all }))}.pdf`;
+  const pdfKey = `fi-reports/${projectId}/${sha1(JSON.stringify({ v: 4, opts, date, tz, all }))}.pdf`;
   const cachedPdf = await cacheGet(pdfKey);
   if (cachedPdf && cachedPdf.length > 500) return { subject, html, text: textFull, pdf: Buffer.from(cachedPdf).toString('base64'), filename: filename0, counts: vars, cached: true };
-  const photoUrls = opts.perIssue ? [...open.flatMap(i => (i.photos || []).slice(0, opts.perIssue)), ...resolvedWeek.flatMap(i => (i.resolution_photos || []).slice(0, opts.perIssue))] : [];
+  const photoUrls = opts.perIssue ? open.flatMap(i => (i.photos || []).slice(0, opts.perIssue)) : []; // resolved items: text only, no photos
   for (let k = 0; k < photoUrls.length; k += 12) await Promise.all(photoUrls.slice(k, k + 12).map(fetchJpeg));
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica); const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -165,7 +165,7 @@ async function buildReportOnce(projectId, settings, now, opts) {
   const h1 = table(M, 'Aging (open)', aging, half), h2 = table(M + half + 12, 'Open by type', types.length ? types : [['None', 0]], half);
   y -= Math.max(h1, h2) + 16;
   const section = t => { page.drawText(t, { x: M, y, size: 12, font: bold, color: BLUE }); page.drawLine({ start: { x: M, y: y - 4 }, end: { x: W - M, y: y - 4 }, thickness: 0.7, color: rgb(0.8, 0.84, 0.88) }); y -= 18; };
-  const nPhotos = (i, resolved) => Math.min(((resolved ? i.resolution_photos : i.photos) || []).length || 0, opts.perIssue);
+  const nPhotos = (i, resolved) => resolved ? 0 : Math.min((i.photos || []).length || 0, opts.perIssue);
   const photoRow = async (urls, ph) => {
     const list = (urls || []).slice(0, opts.perIssue); if (!list.length) return;
     const pw = (W - 2 * M - 30) / 3; let x = M + 10;
@@ -192,7 +192,6 @@ async function buildReportOnce(projectId, settings, now, opts) {
     else {
       fixOf(i).forEach(l => { page.drawText(l, { x: M + 14, y: y - 2, size: 9, font, color: rgb(0.09, 0.4, 0.2) }); y -= 11; });
       page.drawText(safe(`Closed by ${i.resolved_by_name || '-'}`), { x: M + 14, y: y - 2, size: 8, font, color: GRAY }); y -= 12;
-      await photoRow(i.resolution_photos, ph);
     }
     if (top > y) page.drawRectangle({ x: M, y: y + 2, width: 3, height: Math.min(top - y - 2, H), color: bar });
     y -= 10;
