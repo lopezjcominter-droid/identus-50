@@ -95,9 +95,9 @@ async function buildReportOnce(projectId, settings, now, opts) {
   const name = project?.name || 'Project';
   const all = await rest(`/rest/v1/field_issues?project_id=eq.${projectId}&select=*&order=created_at.asc`) || [];
   // Window of "this week": since the previous scheduled report was sent (so nothing is repeated, even when
-  // someone asks for a report mid-week). First report or a very old send: last 7 days; never longer than 14.
+  // someone asks for a report mid-week). First report ever: last 7 days.
   const lastSent = Date.parse(settings?.last_sent_at || '');
-  const weekAgo = Number.isFinite(lastSent) ? Math.min(now.getTime(), Math.max(lastSent, now.getTime() - 14 * DAY)) : now.getTime() - 7 * DAY;
+  const weekAgo = Number.isFinite(lastSent) ? Math.min(now.getTime(), lastSent) : now.getTime() - 7 * DAY;
   const open = all.filter(i => i.status !== 'resolved');
   const daysOpen = i => Math.floor((now.getTime() - Date.parse(i.created_at)) / DAY);
   const old = open.filter(i => daysOpen(i) > 7);
@@ -258,6 +258,7 @@ export async function buildReport(projectId, settings, now = new Date(), { forEm
 }
 
 // Projects whose weekly report is due now (their day, at or after their time, not sent in the last 2 days).
+// The job runs every few minutes, so a report goes out within minutes of its scheduled time.
 // Each one is marked as sent before it is returned, so a retry never sends twice.
 export async function collectDueReports(now = new Date()) {
   const rows = await rest('/rest/v1/field_issue_report_settings?enabled=eq.true&select=*') || [];
@@ -270,8 +271,11 @@ export async function collectDueReports(now = new Date()) {
       if (s.last_sent_at && now.getTime() - Date.parse(s.last_sent_at) < 2 * DAY) continue;
       const to = String(s.recipients || '').split(/[,;\s]+/).filter(e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
       if (!to.length) continue;
-      await rest(`/rest/v1/field_issue_report_settings?project_id=eq.${s.project_id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ last_sent_at: now.toISOString() }) });
-      const report = await buildReport(s.project_id, s, now, { forEmail: true });
+      // The report is stamped with the scheduled moment (e.g. Friday 6:00 pm), not the moment this job happened to run,
+      // so every week covers exactly "previous scheduled time -> this scheduled time": nothing repeated, nothing lost.
+      const scheduled = new Date(Math.floor((now.getTime() - (local.hour * 60 + local.minute - (hh * 60 + (mm || 0))) * 60000) / 60000) * 60000);
+      await rest(`/rest/v1/field_issue_report_settings?project_id=eq.${s.project_id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ last_sent_at: scheduled.toISOString() }) });
+      const report = await buildReport(s.project_id, s, scheduled, { forEmail: true });
       due.push({ projectId: s.project_id, to, report });
     } catch (e) { console.error('fi report failed', s.project_id, e.message); }
   }
