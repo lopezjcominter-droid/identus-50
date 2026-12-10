@@ -94,7 +94,10 @@ async function buildReportOnce(projectId, settings, now, opts) {
   const [project] = await rest(`/rest/v1/projects?id=eq.${projectId}&select=name`);
   const name = project?.name || 'Project';
   const all = await rest(`/rest/v1/field_issues?project_id=eq.${projectId}&select=*&order=created_at.asc`) || [];
-  const weekAgo = now.getTime() - 7 * DAY;
+  // Window of "this week": since the previous scheduled report was sent (so nothing is repeated, even when
+  // someone asks for a report mid-week). First report or a very old send: last 7 days; never longer than 14.
+  const lastSent = Date.parse(settings?.last_sent_at || '');
+  const weekAgo = Number.isFinite(lastSent) ? Math.min(now.getTime(), Math.max(lastSent, now.getTime() - 14 * DAY)) : now.getTime() - 7 * DAY;
   const open = all.filter(i => i.status !== 'resolved');
   const daysOpen = i => Math.floor((now.getTime() - Date.parse(i.created_at)) / DAY);
   const old = open.filter(i => daysOpen(i) > 7);
@@ -130,7 +133,7 @@ async function buildReportOnce(projectId, settings, now, opts) {
   // Download every photo at once (one by one was too slow for big projects).
   PHOTO_PX = opts.px;
   const filename0 = `${name.replace(/[^\w]+/g, '_')}_Field_Issues_${new Date(now).toISOString().slice(0, 10)}.pdf`;
-  const pdfKey = `fi-reports/${projectId}/${sha1(JSON.stringify({ v: 4, opts, date, tz, all }))}.pdf`;
+  const pdfKey = `fi-reports/${projectId}/${sha1(JSON.stringify({ v: 5, opts, date, tz, all, weekAgo }))}.pdf`;
   const cachedPdf = await cacheGet(pdfKey);
   if (cachedPdf && cachedPdf.length > 500) return { subject, html, text: textFull, pdf: Buffer.from(cachedPdf).toString('base64'), filename: filename0, counts: vars, cached: true };
   const photoUrls = opts.perIssue ? open.flatMap(i => (i.photos || []).slice(0, opts.perIssue)) : []; // resolved items: text only, no photos
