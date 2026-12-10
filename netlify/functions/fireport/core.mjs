@@ -162,7 +162,9 @@ async function buildReportOnce(projectId, settings, now, opts) {
   kpis.forEach(([n, label, c], k) => { const x = M + k * (kw + 8); page.drawRectangle({ x, y: y - 46, width: kw, height: 46, borderColor: rgb(0.89, 0.91, 0.94), borderWidth: 1 }); page.drawText(String(n), { x: x + 8, y: y - 24, size: 18, font: bold, color: c }); page.drawText(label, { x: x + 8, y: y - 38, size: 8, font, color: DARK }); });
   y -= 62;
   const table = (x, title, rows, width) => { let yy = y; page.drawRectangle({ x, y: yy - 14, width, height: 14, color: rgb(0.945, 0.96, 0.976) }); page.drawText(title.toUpperCase(), { x: x + 4, y: yy - 10, size: 7, font: bold, color: GRAY }); page.drawText('COUNT', { x: x + width - 40, y: yy - 10, size: 7, font: bold, color: GRAY }); yy -= 14; rows.forEach(([a, b]) => { page.drawText(safe(a), { x: x + 4, y: yy - 11, size: 9, font, color: DARK }); page.drawText(String(b), { x: x + width - 40, y: yy - 11, size: 9, font, color: DARK }); yy -= 15; page.drawLine({ start: { x, y: yy + 1 }, end: { x: x + width, y: yy + 1 }, thickness: 0.5, color: rgb(0.89, 0.91, 0.94) }); }); return y - yy; };
-  const aging = [['0–7 days', open.filter(i => daysOpen(i) <= 7).length], ['8–14 days', open.filter(i => daysOpen(i) > 7 && daysOpen(i) <= 14).length], ['15+ days', open.filter(i => daysOpen(i) > 14).length]];
+  // Aging in steps of 7 days: 0-7, 8-14, 15-21, 22-28, 29+.
+  const aging = [[0, 7], [8, 14], [15, 21], [22, 28]].map(([lo, hi]) => [`${lo}–${hi} days`, open.filter(i => daysOpen(i) >= lo && daysOpen(i) <= hi).length]);
+  aging.push(['29+ days', open.filter(i => daysOpen(i) >= 29).length]);
   const types = [...new Set(open.map(i => i.issue_type))].map(t => [t, open.filter(i => i.issue_type === t).length]).sort((a, b) => b[1] - a[1]);
   const half = (W - 2 * M - 12) / 2;
   const h1 = table(M, 'Aging (open)', aging, half), h2 = table(M + half + 12, 'Open by type', types.length ? types : [['None', 0]], half);
