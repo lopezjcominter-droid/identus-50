@@ -3,6 +3,7 @@
 // Unit List → View → Issues. Data: table public.field_issues; photos in the
 // existing storage bucket (same as event photos).
 (function () {
+  const QUICK = ['Corrected and verified.', 'Repaired and cleaned.', 'Replaced damaged item.', 'Re-installed per plans.', 'Adjusted and tested, working properly.'];
   const TYPES = ['Bad workmanship', 'Cannot be built as drawn', 'Conflict with other trade', 'Damaged material', 'Missing information', 'Other'];
   let issues = [];
   let loaded = false;
@@ -171,6 +172,8 @@
     m.innerHTML = `<div class="fi-modal-box">
         <h3>Close issue · Unit ${esc(i.apt)}</h3>
         <div class="fi-muted fi-small">${esc(i.issue_type)}${i.description ? ' — ' + esc(i.description) : ''}</div>
+        <div class="fi-muted fi-small">Quick phrases</div>
+        <div class="fi-quick">${QUICK.map(q => `<button type="button" class="fi-qbtn" data-q="${esc(q)}" onclick="fiQuick(this.dataset.q)">${esc(q)}</button>`).join('')}</div>
         <label>What was done to resolve it? *<textarea id="fiResNote" class="form-input" rows="3" placeholder="Describe the correction" oninput="document.getElementById('fiResErr').style.display='none'"></textarea></label>
         <div id="fiResErr" style="display:none;color:#B91C1C;font-size:12px;margin:-4px 0 6px;">⚠ Write a short note about how it was resolved.</div>
         <div class="fi-muted fi-small">Photo (optional)</div>
@@ -187,6 +190,7 @@
   const proofPreview = () => { const box = document.getElementById('fiProofPreview'); if (box) box.innerHTML = proof.map((f, k) => `<span class="fi-thumb"><img src="${URL.createObjectURL(f)}" alt=""><button type="button" onclick="fiProofUnpick(${k})">×</button></span>`).join(''); };
   window.fiProofPick = input => { proof = proof.concat(Array.from(input.files || [])); input.value = ''; proofPreview(); };
   window.fiProofUnpick = k => { proof.splice(k, 1); proofPreview(); };
+  window.fiQuick = q => { const t = document.getElementById('fiResNote'); if (!t) return; t.value = (t.value.trim() ? t.value.trim() + ' ' : '') + q; document.getElementById('fiResErr').style.display = 'none'; t.focus(); };
   window.fiResolveCancel = () => { resolving = null; proof = []; document.getElementById('fiResolveModal')?.remove(); };
   window.fiResolveSave = async force => {
     const i = issues.find(x => x.id === resolving); if (!i) return window.fiResolveCancel();
@@ -511,6 +515,7 @@ This is an automated message. Please do not reply to this e-mail. For questions,
   .fi-card{border:1px solid #E2E8F0;border-left:4px solid #DC2626;border-radius:8px;padding:10px 12px;background:#fff;display:grid;gap:6px;margin-bottom:8px}
   .fi-modal{position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px}.fi-modal-box{background:#fff;border-radius:12px;padding:16px;width:min(440px,100%);max-height:90vh;overflow:auto;display:grid;gap:10px}.fi-modal-box h3{margin:0;font-size:16px}.fi-modal-box label{display:grid;gap:4px;font-size:13px;font-weight:600}.fi-modal-actions{display:flex;gap:8px;justify-content:flex-end}.fi-resolution{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:6px;padding:4px 8px;font-size:12px;color:#166534}
   .fi-card.fi-resolved{border-left-color:#16A34A;opacity:.85}.fi-card-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px}
+  .fi-quick{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}.fi-qbtn{border:0;background:#DBEAFE;color:#1E40AF;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}.fi-qbtn:hover{background:#BFDBFE}
   .fi-chip{background:#FEF3C7;color:#92400E;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600}.fi-status{margin-left:auto;font-size:11px;font-weight:700;color:#64748B}
   .fi-desc{font-size:13px;color:#334155}.fi-meta{font-size:11px;color:#64748B}.fi-actions{display:flex;gap:6px;flex-wrap:wrap}.fi-actions .btn{font-size:12px;padding:4px 10px}
   .fi-empty{color:#64748B;padding:10px 0}
