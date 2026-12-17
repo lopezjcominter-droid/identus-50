@@ -5,6 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#1E3A8A">
+  <meta name="apple-mobile-web-app-title" content="Identus 50">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+  <script>
+    // Installed app: remember the last project and reopen it, instead of showing the project picker every launch.
+    (function () {
+      try {
+        var q = new URLSearchParams(location.search), pid = q.get('project');
+        if (pid) { localStorage.setItem('pwa_last_project', pid); return; }
+        var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+        if (!standalone || q.get('local') === '1' || q.get('picker') === '1') return;
+        var last = localStorage.getItem('pwa_last_project');
+        if (last && /^[0-9a-f-]{36}$/i.test(last)) { q.set('project', last); location.replace(location.pathname + '?' + q.toString() + location.hash); }
+      } catch (e) {}
+    })();
+  </script>
   <title>Identus 50</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
@@ -1070,6 +1089,7 @@
     }
   };
   Object.assign(APP_TRANSLATIONS.es, {
+    'Quick phrases':'Frases rápidas', 'Corrected and verified.':'Corregido y verificado.', 'Repaired and cleaned.':'Reparado y limpiado.', 'Replaced damaged item.':'Elemento dañado reemplazado.', 'Re-installed per plans.':'Reinstalado según planos.', 'Adjusted and tested, working properly.':'Ajustado y probado, funciona correctamente.',
     'Sync':'Sincronizar', 'Configure project buildings and units (admin only)':'Configurar edificios y unidades del proyecto (solo administrador)',
     'Search unit (e.g. 1101, CH-001, Building 2)...':'Buscar unidad (ej. 1101, CH-001, Edificio 2)...',
     'Select Inspection Type':'Seleccionar tipo de inspección', 'Checklist':'Lista de verificación', 'Inspection Item':'Elemento de inspección',
@@ -15170,6 +15190,11 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
   function start() { scan(document); new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) { if (isSearch(n)) harden(n); scan(n); } }))).observe(document.body, { childList: true, subtree: true }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
+</script>
+<script>
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+  }
 </script>
 </body>
 </html>

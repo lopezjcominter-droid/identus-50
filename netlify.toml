@@ -21,3 +21,9 @@
   for = "/plan-tiles/*"
   [headers.values]
     Cache-Control = "public, max-age=604800"
+
+# The service worker must always be re-checked so new versions reach installed apps.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
