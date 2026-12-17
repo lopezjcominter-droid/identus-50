@@ -15,6 +15,7 @@
     (function () {
       try {
         var q = new URLSearchParams(location.search), pid = q.get('project');
+        if ((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone) { var vp = document.querySelector('meta[name=viewport]'); if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0'); }
         if (pid) { localStorage.setItem('pwa_last_project', pid); return; }
         var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
         if (!standalone || q.get('local') === '1' || q.get('picker') === '1') return;
