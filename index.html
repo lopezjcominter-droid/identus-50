@@ -135,6 +135,7 @@
           <button class="btn btn-secondary" onclick="backupData()">💾 Backup</button>
           <button class="btn btn-secondary" onclick="exportExcel()">📊 Export Excel</button>
           <button class="btn btn-secondary" onclick="generateClientReport()">📄 Client Report</button>
+          <button class="btn btn-secondary" id="progressReportBtn" style="display:none" onclick="prReportSettings()" title="Weekly reports by e-mail: progress, punch list, inspections, quantity, final (admins/PMs)">📈 Weekly Reports</button>
           <button class="btn btn-secondary" onclick="openCloudBackups()">📂 Restore</button>
           <button class="btn btn-secondary" onclick="openChangeLog()">🕘 Change Log</button>
           <input type="file" id="restoreInput" accept=".json" style="display:none" onchange="restoreData(this)">
@@ -15187,6 +15188,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
 <script src="js/xl-report.js"></script>
 <script src="ai-knowledge.js" defer></script>
 <script src="field-issues.js" defer></script>
+<script src="progress-report.js" defer></script>
 <script src="js/projects.js" defer></script>
   <script src="js/remember-view.js" defer></script>
 <script>
