@@ -103,27 +103,37 @@ export async function inspectionsReport(ctx) {
 
 // ---------------- Quantity ----------------
 export async function quantityReport(ctx) {
+  // Units get their takeoff from the model (quantity_templates) assigned to them (unit_type); a unit's own row only
+  // overrides it when it holds a custom checklist, and a unit nobody has opened yet has no row for that system.
   let states;
-  try { states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,system,checklist&order=unit_id`, 200); }
-  catch (_) { states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,checklist&order=unit_id`, 200); }
+  try { states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,unit_type,system,checklist&order=unit_id`, 200); }
+  catch (_) { states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,unit_type,checklist&order=unit_id`, 200); }
+  const templates = new Map((await rest(`/rest/v1/quantity_templates?project_id=eq.${ctx.projectId}&is_active=eq.true&select=unit_type,checklist,system_drawings`) || []).map(t => [String(t.unit_type || '').trim().toUpperCase(), t]));
   let marks; let hasSystem = true;
   try { marks = await restAll(`/rest/v1/quantity_installed_marks?project_id=eq.${ctx.projectId}&select=unit_id,item_index,system&order=id`, 1000); }
   catch (_) { hasSystem = false; marks = await restAll(`/rest/v1/quantity_installed_marks?project_id=eq.${ctx.projectId}&select=unit_id,item_index&order=id`, 1000); }
   const installedKey = new Map(); for (const m of marks) { const k = `${m.unit_id}|${hasSystem ? (m.system || 'Rough-In') : 'Rough-In'}|${m.item_index}`; installedKey.set(k, (installedKey.get(k) || 0) + 1); }
+  const hasTakeoff = l => Array.isArray(l) && l.some(x => Number(x?.takeoff) > 0);
+  const byUnit = new Map(); for (const st of states) (byUnit.get(st.unit_id) || byUnit.set(st.unit_id, []).get(st.unit_id)).push(st);
   const sys = new Map(); const perUnit = [];
-  for (const st of states) {
-    const system = st.system || 'Rough-In'; const list = Array.isArray(st.checklist) ? st.checklist : [];
-    let take = 0, inst = 0;
-    list.forEach((it, idx) => {
-      const t = Number(it?.takeoff || 0); if (t <= 0) return;
-      const i = Math.min(t, installedKey.get(`${st.unit_id}|${system}|${idx}`) || 0);
-      take += t; inst += i;
-      const s = sys.get(system) || sys.set(system, { take: 0, inst: 0, items: new Map() }).get(system);
-      s.take += t; s.inst += i;
-      const key = String(it.description || `Item ${idx + 1}`).trim();
-      const row = s.items.get(key) || s.items.set(key, { take: 0, inst: 0 }).get(key); row.take += t; row.inst += i;
-    });
-    if (take > 0) perUnit.push({ unit: st.unit_id, system, take, inst });
+  for (const [unitId, rows] of byUnit) {
+    const tpl = templates.get(String(rows.find(r => r.unit_type)?.unit_type || '').trim().toUpperCase());
+    for (const system of QUANTITY_SYSTEMS) {
+      const own = rows.find(r => (r.system || 'Rough-In') === system);
+      const model = tpl ? (system === 'Rough-In' ? tpl.checklist : tpl.system_drawings?.[system]?.checklist) : null;
+      const list = hasTakeoff(own?.checklist) ? own.checklist : hasTakeoff(model) ? model : [];
+      let take = 0, inst = 0;
+      list.forEach((it, idx) => {
+        const t = Number(it?.takeoff || 0); if (t <= 0) return;
+        const i = Math.min(t, installedKey.get(`${unitId}|${system}|${idx}`) || 0);
+        take += t; inst += i;
+        const sy = sys.get(system) || sys.set(system, { take: 0, inst: 0, items: new Map() }).get(system);
+        sy.take += t; sy.inst += i;
+        const key = String(it.description || `Item ${idx + 1}`).trim();
+        const row = sy.items.get(key) || sy.items.set(key, { take: 0, inst: 0 }).get(key); row.take += t; row.inst += i;
+      });
+      if (take > 0) perUnit.push({ unit: unitId, system, take, inst });
+    }
   }
   const totalTake = [...sys.values()].reduce((s, x) => s + x.take, 0), totalInst = [...sys.values()].reduce((s, x) => s + x.inst, 0);
   const pct = (a, b) => (b ? Math.round(100 * a / b) : 0);
