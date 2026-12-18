@@ -58,7 +58,7 @@ This is an automated message. Please do not reply to this e-mail. For questions,
         ${inp('prRepTitle', 'Contact e-mail for questions', r.sender_title, 'type="email"')}
         <div class="pr-muted">Fields: {project} {date} {overall} {delta} {completed} {systems_total} {active_units} {photos_week} {contact_email} {summary} (one line per report). One e-mail with the selected PDFs attached; this project only.${r.last_sent_at ? ' Last sent: ' + new Date(r.last_sent_at).toLocaleString('en-US') : ''}</div>
         <div class="pr-actions">
-          <button type="button" class="btn btn-secondary" onclick="prReportRun('pdf', this)">📄 Preview Progress</button>
+          <button type="button" class="btn btn-secondary" onclick="prReportRun('pdf', this, 'all')">📄 Preview selected</button>
           <button type="button" class="btn btn-secondary" onclick="prReportRun('test', this)">✉ Send me a test</button>
           <button type="button" class="btn btn-secondary" onclick="document.getElementById('prRepSubject').value=${esc(JSON.stringify(DEFAULT_SUBJECT)).replace(/"/g, '&quot;')};document.getElementById('prRepBody').value=window.prDefaultBody()">Reset text</button>
           <button type="button" class="btn btn-secondary" onclick="document.getElementById('prReportModal').remove()">Cancel</button>
@@ -85,7 +85,7 @@ This is an automated message. Please do not reply to this e-mail. For questions,
     const old = btn.textContent; btn.disabled = true; btn.textContent = 'Working…';
     try {
       const { data: { session } } = await client().auth.getSession();
-      const r = await fetch('/.netlify/functions/pr-report', { method: 'POST', signal: AbortSignal.timeout(120000), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (session?.access_token || '') }, body: JSON.stringify({ action, projectId: pid(), report }) });
+      const r = await fetch('/.netlify/functions/pr-report', { method: 'POST', signal: AbortSignal.timeout(120000), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (session?.access_token || '') }, body: JSON.stringify({ action, projectId: pid(), report, reports: [...document.querySelectorAll('.pr-inc')].filter(c => c.checked).map(c => c.dataset.k) }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       if (action === 'pdf') showPdf(Uint8Array.from(atob(j.pdf), c => c.charCodeAt(0)), j.filename);
