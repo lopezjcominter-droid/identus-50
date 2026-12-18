@@ -5612,6 +5612,13 @@ Object.assign(APP_TRANSLATIONS.en, {
         while (board.firstChild) stage.appendChild(board.firstChild);
         board.appendChild(stage);
       }
+      if (!stage.dataset.qMarkObs) {
+        stage.dataset.qMarkObs = '1';
+        const relayout = () => quantityLayoutMarkers();
+        try { new ResizeObserver(relayout).observe(stage); } catch (_) {}
+        try { new MutationObserver(relayout).observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['width', 'height', 'src'] }); } catch (_) {}
+        stage.addEventListener('load', relayout, true);
+      }
       const header = board.parentElement?.querySelector('.quantity-card-header');
       const controls = header?.querySelector('span');
       if (!controls || controls.querySelector('.quantity-drawing-zoom-label')) return;
@@ -5633,12 +5640,27 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (quantityDrawingFrame) return;
       quantityDrawingFrame = requestAnimationFrame(() => { quantityDrawingFrame = 0; quantityApplyDrawingView(); });
     }
+    // One colour per checklist item so close marks of different items stay readable.
+    const QUANTITY_MARKER_COLORS = ['#16A34A', '#2563EB', '#DC2626', '#D97706', '#7C3AED', '#0891B2', '#DB2777', '#65A30D', '#EA580C', '#0F766E', '#4F46E5', '#B45309'];
+    function quantityMarkerColor(index) { return QUANTITY_MARKER_COLORS[Math.abs(Number(index) || 0) % QUANTITY_MARKER_COLORS.length]; }
+    // Marks hold plan-relative coordinates; place them on the plan as it is drawn right now.
+    function quantityLayoutMarkers() {
+      const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage'); if (!stage) return;
+      const g = quantityDrawingContentGeometry(stage); if (!g) return;
+      stage.querySelectorAll('.quantity-marker').forEach(el => {
+        const x = Number(el.dataset.x), y = Number(el.dataset.y); if (!isFinite(x) || !isFinite(y)) return;
+        el.style.left = `${((g.left + (x / 100) * g.width) / g.stageWidth) * 100}%`;
+        el.style.top = `${((g.top + (y / 100) * g.height) / g.stageHeight) * 100}%`;
+        el.classList.toggle('is-active', Number(el.dataset.item) === quantityActiveItem);
+      });
+    }
     function quantityApplyDrawingView() {
       quantityEnsureDrawingTools();
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage');
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
       const label = document.querySelector('#quantityUnitContent .quantity-drawing-zoom-label');
-      if (stage) stage.style.transform = `translate(${quantityDrawingPanX}px, ${quantityDrawingPanY}px) scale(${quantityDrawingZoom})`;
+      if (stage) { stage.style.transform = `translate(${quantityDrawingPanX}px, ${quantityDrawingPanY}px) scale(${quantityDrawingZoom})`; stage.style.setProperty('--qz', String(quantityDrawingZoom)); }
+      quantityLayoutMarkers();
       if (board) board.classList.toggle('hand-mode', quantityDrawingHand);
       if (label) label.textContent = `${Math.round(quantityDrawingZoom * 100)}%`;
       const hand = document.querySelector('#quantityUnitContent .quantity-drawing-tools button[aria-label="Pan with hand"]');
@@ -5664,9 +5686,17 @@ Object.assign(APP_TRANSLATIONS.en, {
     let quantityDrawingDetailTimer = null, quantityDrawingDetailTask = null;
     // Rotating the iPad changes the board size: drop the stale detail layer and re-sharpen for the new layout.
     (function () {
-      let timer = null;
+      let timer = null; let lastLandscape = window.innerWidth > window.innerHeight;
       const refresh = () => { clearTimeout(timer); timer = setTimeout(() => {
         const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage'); if (!stage) return;
+        // After a real rotation the old zoom/pan no longer fits the new box and stale touch
+        // state can block taps: refit the plan and drop pending gestures.
+        const landscape = window.innerWidth > window.innerHeight;
+        if (landscape !== lastLandscape) {
+          lastLandscape = landscape;
+          quantityDrawingZoom = 1; quantityDrawingPanX = 0; quantityDrawingPanY = 0;
+          quantityCancelPendingTouchMark(); quantityPinch = null; quantityDrawingDrag = null; quantityDrawingGestureActive = false; quantityDrawingTouchStartDistance = 0;
+        }
         stage.querySelector('canvas.quantity-drawing-detail')?.remove();
         try { quantityApplyDrawingView(); quantityScheduleDrawingPdfQuality(); } catch (_) {}
         quantityDrawingScheduleDetail();
@@ -6079,8 +6109,9 @@ Object.assign(APP_TRANSLATIONS.en, {
       // plan rather than from the letterboxed stage.
       const contentX = Math.max(0, Math.min(100, ((localX - geometry.left) / geometry.width) * 100));
       const contentY = Math.max(0, Math.min(100, ((localY - geometry.top) / geometry.height) * 100));
-      const x = Math.max(0, Math.min(100, ((geometry.left + (contentX / 100) * geometry.width) / geometry.stageWidth) * 100));
-      const y = Math.max(0, Math.min(100, ((geometry.top + (contentY / 100) * geometry.height) / geometry.stageHeight) * 100));
+      // Marks are stored as a percentage of the plan itself (not of the box that
+      // holds it), so they stay on the same symbol when the screen is rotated.
+      const x = contentX, y = contentY;
       const marker = { id: Date.now() + Math.random(), itemIndex: quantityActiveItem, x, y };
       state.markers.push(marker);
       quantityAddHistory(state, 'Installed mark added', `${item.description} marked on drawing`);
@@ -6096,12 +6127,12 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (optimisticMark) {
         optimisticMark.className = 'quantity-marker';
         optimisticMark.dataset.markerId = String(marker.id);
-        optimisticMark.style.left = `${marker.x}%`;
-        optimisticMark.style.top = `${marker.y}%`;
+        optimisticMark.dataset.x = String(marker.x); optimisticMark.dataset.y = String(marker.y); optimisticMark.dataset.item = String(marker.itemIndex);
+        optimisticMark.style.setProperty('--qm', quantityMarkerColor(marker.itemIndex)); optimisticMark.style.setProperty('--qf', quantityMarkerColor(marker.itemIndex) + '38');
         optimisticMark.title = `Remove mark ${marker.itemIndex + 1}`;
-        optimisticMark.textContent = String(marker.itemIndex + 1);
         optimisticMark.onclick = event => quantityRemoveMarker(String(marker.id), event);
         markerLayer.appendChild(optimisticMark);
+        quantityLayoutMarkers();
       }
       // Update only the affected row and history. Rebuilding the whole modal
       // here would briefly replace the PDF canvas and cause a visible flicker.
@@ -6238,9 +6269,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         const installed = installedFor(index); const remaining = Number(item.takeoff || 0) - installed;
         const status = Number(item.takeoff || 0) <= 0 ? 'NOT STARTED' : remaining === 0 ? 'COMPLETED' : 'PENDING';
         const itemNumber = String(index + 1);
-        return `<tr class="${quantityActiveItem === index ? 'active' : ''}"><td class="quantity-item-number">${itemNumber}</td><td class="quantity-item-desc">${quantityFormatItemDescription(item.description || 'Item')}</td><td>${quantityIsAdmin() ? `<input type="number" min="0" value="${Number(item.takeoff || 0)}" onchange="quantitySetTakeoff(${index},this.value)">` : Number(item.takeoff || 0)}</td><td>${installed}</td><td>${remaining}</td><td><span class="insp-badge ${status === 'COMPLETED' ? 'insp-badge-pass' : status === 'PENDING' ? 'insp-badge-fail' : 'insp-badge-na'}">${status}</span></td><td><button class="quantity-select-item ${quantityActiveItem === index ? 'active' : ''}" onclick="quantitySelectItem(${index})">${quantityActiveItem === index ? 'Selected' : 'Select'}</button></td></tr>`;
+        return `<tr class="${quantityActiveItem === index ? 'active' : ''}"><td class="quantity-item-number" style="box-shadow:inset 5px 0 0 ${quantityMarkerColor(index)};">${itemNumber}</td><td class="quantity-item-desc">${quantityFormatItemDescription(item.description || 'Item')}</td><td>${quantityIsAdmin() ? `<input type="number" min="0" value="${Number(item.takeoff || 0)}" onchange="quantitySetTakeoff(${index},this.value)">` : Number(item.takeoff || 0)}</td><td>${installed}</td><td>${remaining}</td><td><span class="insp-badge ${status === 'COMPLETED' ? 'insp-badge-pass' : status === 'PENDING' ? 'insp-badge-fail' : 'insp-badge-na'}">${status}</span></td><td><button class="quantity-select-item ${quantityActiveItem === index ? 'active' : ''}" onclick="quantitySelectItem(${index})">${quantityActiveItem === index ? 'Selected' : 'Select'}</button></td></tr>`;
       }).join('');
-      const markers = displayState.markers.map(marker => `<button class="quantity-marker" data-marker-id="${officialFinalEscape(marker.id)}" style="left:${marker.x}%;top:${marker.y}%;" title="Remove mark ${marker.itemIndex + 1}" onclick="quantityRemoveMarker('${marker.id}',event)">${marker.itemIndex + 1}</button>`).join('');
+      const markers = displayState.markers.map(marker => `<button class="quantity-marker" data-marker-id="${officialFinalEscape(marker.id)}" data-x="${Number(marker.x)}" data-y="${Number(marker.y)}" data-item="${marker.itemIndex}" style="--qm:${quantityMarkerColor(marker.itemIndex)};--qf:${quantityMarkerColor(marker.itemIndex)}38;" title="Remove mark ${marker.itemIndex + 1}" onclick="quantityRemoveMarker('${marker.id}',event)"></button>`).join('');
       // Do not put the complete PDF data URL into innerHTML. Architectural
       // drawings can be very large; embedding the Base64 string in the DOM on
       // every QC tab switch was causing production browsers to freeze. The
