@@ -306,3 +306,7 @@ export async function runScheduledReports(now = new Date()) {
   }
   return results;
 }
+
+// Shared with the weekly Progress Report (progressreport/core.mjs).
+export const setPhotoPx = px => { PHOTO_PX = px; };
+export { esc, safe, fmtDate, fetchJpeg, cacheGet, cachePut, sha1, COMPANY, CONFIDENTIAL, APP_URL, DAY };
