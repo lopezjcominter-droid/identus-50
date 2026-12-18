@@ -5619,6 +5619,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         try { new MutationObserver(relayout).observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['width', 'height', 'src'] }); } catch (_) {}
         stage.addEventListener('load', relayout, true);
       }
+      let markerLayer = board.querySelector('.quantity-marker-layer');
+      if (!markerLayer) { markerLayer = document.createElement('div'); markerLayer.className = 'quantity-marker-layer'; board.appendChild(markerLayer); }
+      stage.querySelectorAll('.quantity-marker').forEach(el => markerLayer.appendChild(el));
       const header = board.parentElement?.querySelector('.quantity-card-header');
       const controls = header?.querySelector('span');
       if (!controls || controls.querySelector('.quantity-drawing-zoom-label')) return;
@@ -5646,11 +5649,13 @@ Object.assign(APP_TRANSLATIONS.en, {
     // Marks hold plan-relative coordinates; place them on the plan as it is drawn right now.
     function quantityLayoutMarkers() {
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage'); if (!stage) return;
+      const layer = document.querySelector('#quantityUnitContent .quantity-marker-layer'); if (!layer) return;
       const g = quantityDrawingContentGeometry(stage); if (!g) return;
-      stage.querySelectorAll('.quantity-marker').forEach(el => {
+      // Markers live outside the zoomed stage, in screen pixels: they stay crisp and keep one size at any zoom.
+      layer.querySelectorAll('.quantity-marker').forEach(el => {
         const x = Number(el.dataset.x), y = Number(el.dataset.y); if (!isFinite(x) || !isFinite(y)) return;
-        el.style.left = `${((g.left + (x / 100) * g.width) / g.stageWidth) * 100}%`;
-        el.style.top = `${((g.top + (y / 100) * g.height) / g.stageHeight) * 100}%`;
+        el.style.left = `${quantityDrawingPanX + quantityDrawingZoom * (g.left + (x / 100) * g.width)}px`;
+        el.style.top = `${quantityDrawingPanY + quantityDrawingZoom * (g.top + (y / 100) * g.height)}px`;
         el.classList.toggle('is-active', Number(el.dataset.item) === quantityActiveItem);
       });
     }
@@ -6019,17 +6024,21 @@ Object.assign(APP_TRANSLATIONS.en, {
       const stageWidth = Math.max(1, stage.clientWidth || stage.offsetWidth);
       const stageHeight = Math.max(1, stage.clientHeight || stage.offsetHeight);
       if (!media) return { stageWidth, stageHeight, left: 0, top: 0, width: stageWidth, height: stageHeight };
+      // The plan's own box can be smaller than the stage (portrait iPad: the stage is taller than the plan),
+      // so letterbox inside the media element's real box, not inside the stage.
+      const boxLeft = media.offsetLeft || 0, boxTop = media.offsetTop || 0;
+      const boxWidth = Math.max(1, media.offsetWidth || stageWidth), boxHeight = Math.max(1, media.offsetHeight || stageHeight);
       let mediaWidth = Number(media.naturalWidth || media.videoWidth || media.width || 0);
       let mediaHeight = Number(media.naturalHeight || media.videoHeight || media.height || 0);
       if ((!mediaWidth || !mediaHeight) && media.getAttribute('data-pdf')) {
         mediaWidth = Number(media.width || stageWidth);
         mediaHeight = Number(media.height || stageHeight);
       }
-      if (!mediaWidth || !mediaHeight) return { stageWidth, stageHeight, left: 0, top: 0, width: stageWidth, height: stageHeight };
-      const scale = Math.min(stageWidth / mediaWidth, stageHeight / mediaHeight);
+      if (!mediaWidth || !mediaHeight) return { stageWidth, stageHeight, left: boxLeft, top: boxTop, width: boxWidth, height: boxHeight };
+      const scale = Math.min(boxWidth / mediaWidth, boxHeight / mediaHeight);
       const width = Math.max(1, mediaWidth * scale);
       const height = Math.max(1, mediaHeight * scale);
-      return { stageWidth, stageHeight, left: (stageWidth - width) / 2, top: (stageHeight - height) / 2, width, height };
+      return { stageWidth, stageHeight, left: boxLeft + (boxWidth - width) / 2, top: boxTop + (boxHeight - height) / 2, width, height };
     }
     function quantityTouchDistance(touches) {
       const dx = touches[0].clientX - touches[1].clientX; const dy = touches[0].clientY - touches[1].clientY;
@@ -6122,7 +6131,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       // Keep the optimistic marker inside the transformed stage. Appending it
       // directly to the board makes it appear once at 100%, then jump/duplicate
       // when zoom applies the stage transform.
-      const markerLayer = board?.querySelector('.quantity-drawing-stage') || board;
+      const markerLayer = board?.querySelector('.quantity-marker-layer') || board?.querySelector('.quantity-drawing-stage') || board;
       const optimisticMark = markerLayer ? document.createElement('button') : null;
       if (optimisticMark) {
         optimisticMark.className = 'quantity-marker';
