@@ -22,9 +22,12 @@
       if (p.tab && p.tab !== 'overview') setTimeout(() => { try { switchDetailsTab(p.tab); } catch (_) {} }, 400);
     } else if (go === 'punch') {
       switchMainTab('punch', tabBtn('punch'));
-      const idx = typeof punchlist !== 'undefined' ? punchlist.findIndex(i => String(i.id) === p.id) : -1;
-      if (idx >= 0) setTimeout(() => { try { viewEvent(idx); } catch (_) {} }, 400);
-      else if (typeof toast === 'function') toast('Punch List item not in the loaded list');
+      const find = () => (typeof punchlist !== 'undefined' ? punchlist.findIndex(i => String(i.id) === p.id) : -1);
+      let idx = -1;
+      for (let k = 0; k < 12 && idx < 0; k++) { await new Promise(r => setTimeout(r, 700)); idx = find(); } // the list loads after the tab opens
+      for (let k = 0; k < 8 && idx < 0 && typeof loadMorePunchlist === 'function'; k++) { try { await loadMorePunchlist(); } catch (_) { break; } idx = find(); } // older items
+      if (idx >= 0) viewEvent(idx);
+      else if (typeof toast === 'function') toast('Punch List item not found (it may have been deleted)');
     } else if (go === 'official' || go === 'quantity') {
       switchMainTab(go, tabBtn(go));
     }
