@@ -103,7 +103,9 @@ export async function inspectionsReport(ctx) {
 
 // ---------------- Quantity ----------------
 export async function quantityReport(ctx) {
-  const states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,system,checklist&order=unit_id`, 200);
+  let states;
+  try { states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,system,checklist&order=unit_id`, 200); }
+  catch (_) { states = await restAll(`/rest/v1/quantity_unit_states?project_id=eq.${ctx.projectId}&select=unit_id,checklist&order=unit_id`, 200); }
   let marks; let hasSystem = true;
   try { marks = await restAll(`/rest/v1/quantity_installed_marks?project_id=eq.${ctx.projectId}&select=unit_id,item_index,system&order=id`, 1000); }
   catch (_) { hasSystem = false; marks = await restAll(`/rest/v1/quantity_installed_marks?project_id=eq.${ctx.projectId}&select=unit_id,item_index&order=id`, 1000); }
