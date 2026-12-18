@@ -243,7 +243,7 @@ async function buildReportOnce(projectId, settings, now, opts) {
 export async function sendReport(to, report) {
   if (!RESEND_KEY) throw new Error('RESEND_API_KEY is not configured in Netlify');
   const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${RESEND_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: fromAddress(), to, subject: report.subject, html: report.html, text: report.text, attachments: [{ filename: report.filename, content: report.pdf }] }) });
+    body: JSON.stringify({ from: fromAddress(), to, subject: report.subject, html: report.html, text: report.text, attachments: report.attachments || [{ filename: report.filename, content: report.pdf }] }) });
   if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
 

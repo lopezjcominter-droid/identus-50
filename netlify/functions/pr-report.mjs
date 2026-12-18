@@ -22,9 +22,10 @@ export default async request => {
     // Anyone on the project may download the PDF; only admins/PMs send e-mails.
     if (body.action === 'pdf' ? !(member || profile?.role === 'admin') : !['admin', 'pm'].includes(role)) return json(403, { error: body.action === 'pdf' ? 'No access to this project' : 'Admins or PMs only' });
     const settings = await loadProgressSettings(projectId) || {};
-    const report = await buildProgressReport(projectId, settings, new Date());
-    if (body.action === 'pdf') return json(200, { filename: report.filename, pdf: report.pdf, subject: report.subject });
-    if (body.action === 'test') { if (process.env.FI_RELAY_TO) await relayReport(projectId, [me.email], report); else await sendReport([me.email], report); return json(200, { ok: true, sentTo: me.email, counts: report.counts }); }
+    const only = ['progress', 'punch', 'inspections', 'quantity', 'final'].includes(body.report) ? body.report : null;
+    const report = await buildProgressReport(projectId, settings, new Date(), only);
+    if (body.action === 'pdf') { const part = report.parts[only || 'progress']; if (!part) return json(500, { error: 'This report could not be built' + (report.errors?.length ? ': ' + report.errors.join('; ') : '') }); return json(200, { filename: part.filename, pdf: part.content, subject: report.subject }); }
+    if (body.action === 'test') { if (process.env.FI_RELAY_TO) await relayReport(projectId, [me.email], report); else await sendReport([me.email], report); return json(200, { ok: true, sentTo: me.email, attached: report.attachments.map(a => a.filename), errors: report.errors || [] }); }
     return json(400, { error: 'Unknown action' });
   } catch (error) { return json(500, { error: error.message || 'Unexpected error' }); }
 };

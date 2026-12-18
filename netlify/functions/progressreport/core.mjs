@@ -1,6 +1,7 @@
 // Weekly Progress Report: PDF (pdf-lib) + e-mail, same delivery as the Field Issues report
 // (Resend, or the Power Automate relay). Settings live in progress_report_settings (one row per project).
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { runExtras, included } from './bundle.mjs';
 import { rest } from '../digest/core.mjs';
 import { createHash } from 'node:crypto';
 import { localParts, sendReport, relayReport, setPhotoPx, esc, safe, fmtDate, fetchJpeg, cacheGet, cachePut, sha1, COMPANY, CONFIDENTIAL, APP_URL, DAY } from '../fireport/core.mjs';
@@ -54,7 +55,7 @@ async function gather(projectId, settings, now) {
   }
   const list = [...unitById.values()].filter(u => Object.keys(u.systems).length)
     .sort((a, b) => a.building.localeCompare(b.building) || String(a.floor).localeCompare(String(b.floor)) || String(a.apt).localeCompare(String(b.apt), undefined, { numeric: true }));
-  return { name: project?.name || 'Project', units: list, photos, since, current };
+  return { name: project?.name || 'Project', units: list, photos, since, current, unitInfo: unitById };
 }
 
 const avg = a => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -98,12 +99,21 @@ function emailParts(text) {
 }
 
 const MAX_PHOTOS = 24;
+const attach = (progressB64, progressName, inc, extras) => {
+  const parts = { progress: { filename: progressName, content: progressB64 } };
+  for (const x of extras) if (x.bytes) parts[x.key] = { filename: x.filename, content: Buffer.from(x.bytes).toString('base64') };
+  return { parts, list: Object.keys(parts).filter(k => inc[k] !== false).map(k => parts[k]) };
+};
 async function buildOnce(projectId, settings, now, opts) {
   const tz = settings?.timezone || 'America/New_York';
   const g = await gather(projectId, settings, now);
   const S = summarize(g);
   const date = fmtDate(now, tz);
-  const vars = { project: g.name, date, overall: S.overall.toFixed(0), delta: sign(S.delta) + ' pts', completed: S.completed, systems_total: S.total, active_units: S.activeUnits, photos_week: g.photos.length, contact_email: settings?.sender_title || 'your Aireko project manager' };
+  const inc = included(settings);
+  const extras = opts.only === 'progress' ? [] : await runExtras(settings, { projectId, name: g.name, tz, now, since: new Date(g.since), g, unitInfo: g.unitInfo, px: opts.px, maxPhotos: Math.min(opts.maxPhotos, 12) }, opts.only);
+  const extraVars = Object.assign({}, ...extras.map(x => x.vars || {}));
+  const summary = ['Progress: ' + S.overall.toFixed(0) + '% overall (' + sign(S.delta) + ' pts this week)', ...extras.flatMap(x => x.lines || [])].map(l => '• ' + l).join('\n');
+  const vars = { ...extraVars, summary, project: g.name, date, overall: S.overall.toFixed(0), delta: sign(S.delta) + ' pts', completed: S.completed, systems_total: S.total, active_units: S.activeUnits, photos_week: g.photos.length, contact_email: settings?.sender_title || 'your Aireko project manager' };
   const fill = t => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
   const subject = fill(settings?.subject || '{project} – Weekly Progress Report | Week Ending {date}');
   const { html, text } = emailParts(fill(settings?.body || ''));
@@ -114,9 +124,9 @@ async function buildOnce(projectId, settings, now, opts) {
   for (const p of g.photos.sort((a, b) => b.t - a.t)) (bySys.get(p.system) || bySys.set(p.system, []).get(p.system)).push(p);
   const picked = []; for (let k = 0; picked.length < opts.maxPhotos; k++) { let any = false; for (const sys of S.systems) { const p = bySys.get(sys)?.[k]; if (p && picked.length < opts.maxPhotos) { picked.push(p); any = true; } } if (!any) break; }
 
-  const pdfKey = `pr-reports/${projectId}/${sha1(JSON.stringify({ v: 1, opts, date, tz, cur: g.current, since: g.since, ph: picked.map(p => p.img) }))}.pdf`;
+  const pdfKey = `pr-reports/${projectId}/${sha1(JSON.stringify({ v: 2, opts, date, tz, cur: g.current, since: g.since, ph: picked.map(p => p.img) }))}.pdf`;
   const cached = await cacheGet(pdfKey);
-  if (cached && cached.length > 500) return { subject, html, text, pdf: Buffer.from(cached).toString('base64'), filename, counts: vars, snapshot: g.current };
+  if (cached && cached.length > 500) { const b64 = Buffer.from(cached).toString('base64'); return { subject, html, text, pdf: b64, filename, ...(() => { const a = attach(b64, filename, inc, extras); return { attachments: a.list, parts: a.parts }; })(), counts: vars, snapshot: g.current, errors: extras.filter(x => x.error).map(x => `${x.key}: ${x.error}`) }; }
   setPhotoPx(opts.px);
   for (let k = 0; k < picked.length; k += 12) await Promise.all(picked.slice(k, k + 12).map(p => fetchJpeg(p.img)));
 
@@ -214,15 +224,15 @@ async function buildOnce(projectId, settings, now, opts) {
   pdf.getPages().forEach((p, k, arr) => { const t = safe(`Generated automatically by the Aireko QA/QC System · ${g.name} · Page ${k + 1} of ${arr.length}`); p.drawText(t, { x: (W - font.widthOfTextAtSize(t, 7)) / 2, y: 14, size: 7, font, color: GRAY }); });
   const bytes = await pdf.save();
   await cachePut(pdfKey, bytes, 'application/pdf');
-  return { subject, html, text, pdf: Buffer.from(bytes).toString('base64'), filename, counts: vars, snapshot: g.current };
+  { const b64 = Buffer.from(bytes).toString('base64'); return { subject, html, text, pdf: b64, filename, ...(() => { const a = attach(b64, filename, inc, extras); return { attachments: a.list, parts: a.parts }; })(), counts: vars, snapshot: g.current, errors: extras.filter(x => x.error).map(x => `${x.key}: ${x.error}`) }; }
 }
 
 const MAX_PDF = Number(process.env.FI_MAX_PDF || 20_000_000);
-export async function buildProgressReport(projectId, settings, now = new Date()) {
+export async function buildProgressReport(projectId, settings, now = new Date(), only = null) {
   let r;
-  for (const opts of [{ px: 700, maxPhotos: MAX_PHOTOS }, { px: 520, maxPhotos: 18 }, { px: 400, maxPhotos: 12 }, { px: 300, maxPhotos: 6 }]) {
-    r = await buildOnce(projectId, settings, now, opts);
-    if (r.pdf.length * 0.75 <= MAX_PDF) return r;
+  for (const base of [{ px: 700, maxPhotos: MAX_PHOTOS }, { px: 520, maxPhotos: 18 }, { px: 400, maxPhotos: 12 }, { px: 300, maxPhotos: 6 }]) {
+    r = await buildOnce(projectId, settings, now, { ...base, only });
+    if (r.attachments.reduce((n, a) => n + a.content.length * 0.75, 0) <= MAX_PDF) break;
   }
   return r;
 }
