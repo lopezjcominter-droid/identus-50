@@ -1,5 +1,6 @@
 // Weekly Progress Report, on demand (admins/PMs): POST { action: 'test' | 'pdf', projectId } with the user's Bearer token.
 // test = e-mail this project's report to yourself; pdf = download the PDF.
+import { PDFDocument } from 'pdf-lib';
 import { rest } from './digest/core.mjs';
 import { normalizeRole } from './ai/roles.mjs';
 import { sendReport, relayReport } from './fireport/core.mjs';
@@ -22,8 +23,16 @@ export default async request => {
     // Anyone on the project may download the PDF; only admins/PMs send e-mails.
     if (body.action === 'pdf' ? !(member || profile?.role === 'admin') : !['admin', 'pm'].includes(role)) return json(403, { error: body.action === 'pdf' ? 'No access to this project' : 'Admins or PMs only' });
     const settings = await loadProgressSettings(projectId) || {};
+    if (body.report === 'all' && Array.isArray(body.reports)) settings.include = Object.fromEntries(['progress', 'punch', 'inspections', 'quantity', 'final'].map(k => [k, body.reports.includes(k)]));
     const only = ['progress', 'punch', 'inspections', 'quantity', 'final'].includes(body.report) ? body.report : null;
     const report = await buildProgressReport(projectId, settings, new Date(), only);
+    if (body.action === 'pdf' && body.report === 'all') {
+      const keys = (Array.isArray(body.reports) ? body.reports : []).filter(k => report.parts[k]);
+      if (!keys.length) return json(400, { error: 'Select at least one report' });
+      const merged = await PDFDocument.create();
+      for (const k of keys) { const src = await PDFDocument.load(Buffer.from(report.parts[k].content, 'base64')); (await merged.copyPages(src, src.getPageIndices())).forEach(pg => merged.addPage(pg)); }
+      return json(200, { filename: `${report.parts.progress.filename.replace(/_Progress_Report/, '_Weekly_Reports')}`, pdf: Buffer.from(await merged.save()).toString('base64'), subject: report.subject, errors: report.errors || [] });
+    }
     if (body.action === 'pdf') { const part = report.parts[only || 'progress']; if (!part) return json(500, { error: 'This report could not be built' + (report.errors?.length ? ': ' + report.errors.join('; ') : '') }); return json(200, { filename: part.filename, pdf: part.content, subject: report.subject }); }
     if (body.action === 'test') { if (process.env.FI_RELAY_TO) await relayReport(projectId, [me.email], report); else await sendReport([me.email], report); return json(200, { ok: true, sentTo: me.email, attached: report.attachments.map(a => a.filename), errors: report.errors || [] }); }
     return json(400, { error: 'Unknown action' });

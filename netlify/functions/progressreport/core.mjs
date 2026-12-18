@@ -1,6 +1,8 @@
 // Weekly Progress Report: PDF (pdf-lib) + e-mail, same delivery as the Field Issues report
 // (Resend, or the Power Automate relay). Settings live in progress_report_settings (one row per project).
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFString } from 'pdf-lib';
+import { appLink } from './kit.mjs';
 import { runExtras, included } from './bundle.mjs';
 import { rest } from '../digest/core.mjs';
 import { createHash } from 'node:crypto';
@@ -192,7 +194,9 @@ async function buildOnce(projectId, settings, now, opts) {
   matrixHeader();
   for (const u of g.units) {
     if (y - 14 < M + 30) { newPage(); matrixHeader(); }
-    page.drawText(safe(`${u.building} · ${u.floor} · ${u.apt}`).slice(0, 36), { x: M + 4, y: y - 10, size: 8, font, color: DARK });
+    { const t = safe(`${u.building} · ${u.floor} · ${u.apt}`).slice(0, 36), LINKC = rgb(0.02, 0.37, 0.76), tw = font.widthOfTextAtSize(t, 8);
+        page.drawText(t, { x: M + 4, y: y - 10, size: 8, font, color: LINKC }); page.drawLine({ start: { x: M + 4, y: y - 11.5 }, end: { x: M + 4 + tw, y: y - 11.5 }, thickness: 0.5, color: LINKC });
+        page.node.addAnnot(pdf.context.register(pdf.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [M + 4, y - 12, M + 4 + tw, y - 2], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(appLink(projectId, { go: 'unit', apt: u.apt, b: u.building, f: u.floor, tab: 'overview' })) } }))); }
     cols.forEach((s, k) => {
       const v = u.systems[s]; if (!v) return;
       const x = M + lw + k * cwid; const c = v.progress >= 100 ? rgb(0.78, 0.93, 0.82) : v.progress > 0 ? rgb(0.82, 0.89, 0.97) : rgb(0.95, 0.96, 0.97);
