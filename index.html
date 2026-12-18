@@ -5619,6 +5619,9 @@ Object.assign(APP_TRANSLATIONS.en, {
         try { new MutationObserver(relayout).observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['width', 'height', 'src'] }); } catch (_) {}
         stage.addEventListener('load', relayout, true);
       }
+      let markerLayer = board.querySelector('.quantity-marker-layer');
+      if (!markerLayer) { markerLayer = document.createElement('div'); markerLayer.className = 'quantity-marker-layer'; board.appendChild(markerLayer); }
+      stage.querySelectorAll('.quantity-marker').forEach(el => markerLayer.appendChild(el));
       const header = board.parentElement?.querySelector('.quantity-card-header');
       const controls = header?.querySelector('span');
       if (!controls || controls.querySelector('.quantity-drawing-zoom-label')) return;
@@ -5646,13 +5649,24 @@ Object.assign(APP_TRANSLATIONS.en, {
     // Marks hold plan-relative coordinates; place them on the plan as it is drawn right now.
     function quantityLayoutMarkers() {
       const stage = document.querySelector('#quantityUnitContent .quantity-drawing-stage'); if (!stage) return;
+      const layer = document.querySelector('#quantityUnitContent .quantity-marker-layer'); if (!layer) return;
       const g = quantityDrawingContentGeometry(stage); if (!g) return;
-      stage.querySelectorAll('.quantity-marker').forEach(el => {
+      // Markers live outside the zoomed stage, in screen pixels: they stay crisp and keep one size at any zoom.
+      layer.querySelectorAll('.quantity-marker').forEach(el => {
         const x = Number(el.dataset.x), y = Number(el.dataset.y); if (!isFinite(x) || !isFinite(y)) return;
-        el.style.left = `${((g.left + (x / 100) * g.width) / g.stageWidth) * 100}%`;
-        el.style.top = `${((g.top + (y / 100) * g.height) / g.stageHeight) * 100}%`;
+        el.style.left = `${quantityDrawingPanX + quantityDrawingZoom * (g.left + (x / 100) * g.width)}px`;
+        el.style.top = `${quantityDrawingPanY + quantityDrawingZoom * (g.top + (y / 100) * g.height)}px`;
         el.classList.toggle('is-active', Number(el.dataset.item) === quantityActiveItem);
       });
+    }
+    // The sharp "detail" layer is drawn in screen pixels (no CSS scaling), so every device pixel is a real
+    // plan pixel. After a pan it is only translated; after a zoom change it is hidden until redrawn.
+    function quantityRemoveDetailCanvas() { document.querySelectorAll('#quantityUnitContent canvas.quantity-drawing-detail').forEach(el => el.remove()); }
+    function quantitySyncDetailOverlay() {
+      const el = document.querySelector('#quantityUnitContent canvas.quantity-drawing-detail'); if (!el) return;
+      if (Math.abs(Number(el.dataset.z) - quantityDrawingZoom) > 1e-6) { el.style.display = 'none'; return; }
+      el.style.display = '';
+      el.style.transform = `translate(${quantityDrawingPanX - Number(el.dataset.px)}px, ${quantityDrawingPanY - Number(el.dataset.py)}px)`;
     }
     function quantityApplyDrawingView() {
       quantityEnsureDrawingTools();
@@ -5660,7 +5674,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
       const label = document.querySelector('#quantityUnitContent .quantity-drawing-zoom-label');
       if (stage) { stage.style.transform = `translate(${quantityDrawingPanX}px, ${quantityDrawingPanY}px) scale(${quantityDrawingZoom})`; stage.style.setProperty('--qz', String(quantityDrawingZoom)); }
-      quantityLayoutMarkers();
+      quantityLayoutMarkers(); quantitySyncDetailOverlay();
       if (board) board.classList.toggle('hand-mode', quantityDrawingHand);
       if (label) label.textContent = `${Math.round(quantityDrawingZoom * 100)}%`;
       const hand = document.querySelector('#quantityUnitContent .quantity-drawing-tools button[aria-label="Pan with hand"]');
@@ -5697,7 +5711,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           quantityDrawingZoom = 1; quantityDrawingPanX = 0; quantityDrawingPanY = 0;
           quantityCancelPendingTouchMark(); quantityPinch = null; quantityDrawingDrag = null; quantityDrawingGestureActive = false; quantityDrawingTouchStartDistance = 0;
         }
-        stage.querySelector('canvas.quantity-drawing-detail')?.remove();
+        quantityRemoveDetailCanvas();
         try { quantityApplyDrawingView(); quantityScheduleDrawingPdfQuality(); } catch (_) {}
         quantityDrawingScheduleDetail();
       }, 350); };
@@ -5826,8 +5840,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       const board = document.querySelector('#quantityUnitContent .quantity-drawing-board');
       const base = stage?.querySelector('canvas.quantity-pdf-canvas');
       try { quantityDrawingDetailTask?.cancel(); } catch (_) {}
-      const old = stage?.querySelector('canvas.quantity-drawing-detail');
-      if (!stage || !board || !base || quantityDrawingZoom <= 1.05) { old?.remove(); quantityDrawingDetailStatus(''); return; }
+      if (!stage || !board || !base || quantityDrawingZoom <= 1.05) { quantityRemoveDetailCanvas(); quantityDrawingDetailStatus(''); return; }
+      const rz = quantityDrawingZoom, rpx = quantityDrawingPanX, rpy = quantityDrawingPanY;
       const br = board.getBoundingClientRect(), crBox = base.getBoundingClientRect();
       // The canvas is letterboxed (object-fit: contain) inside its box, so the drawing occupies a smaller rect
       // whose shape depends on the board's orientation. All tile maths must use that content rect.
@@ -5836,7 +5850,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       const cl = crBox.left + (crBox.width - cw) / 2, ct = crBox.top + (crBox.height - ch) / 2;
       const cr = { left: cl, top: ct, right: cl + cw, bottom: ct + ch, width: cw, height: ch };
       let left = Math.max(br.left, cr.left), top = Math.max(br.top, cr.top), right = Math.min(br.right, cr.right), bottom = Math.min(br.bottom, cr.bottom);
-      if (right - left < 4 || bottom - top < 4) { old?.remove(); return; }
+      if (right - left < 4 || bottom - top < 4) { quantityRemoveDetailCanvas(); return; }
       // Draw a margin around the visible area so small pans stay sharp without waiting for a new tile.
       const mw = (right - left) * 0.35, mh = (bottom - top) * 0.35;
       left = Math.max(cr.left, left - mw); top = Math.max(cr.top, top - mh); right = Math.min(cr.right, right + mw); bottom = Math.min(cr.bottom, bottom + mh);
@@ -5853,7 +5867,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           const seq = ++quantityDrawingDetailSeq;
           const ptPerCss = meta.w / bw;
           const need = (bw / meta.w) * z * dpr;
-          const lv = meta.levels.find(l => l.ppp >= need * 0.85) || meta.levels[meta.levels.length - 1];
+          const lv = meta.levels.find(l => l.ppp >= need * 0.98) || meta.levels[meta.levels.length - 1];
           const x0 = ((left - cr.left) / z) * ptPerCss, y0 = ((top - cr.top) / z) * ptPerCss;
           const regW = ((right - left) / z) * ptPerCss, regH = ((bottom - top) / z) * ptPerCss;
           const canvas = document.createElement('canvas'); canvas.className = 'quantity-drawing-detail';
@@ -5867,9 +5881,9 @@ Object.assign(APP_TRANSLATIONS.en, {
           if (seq !== quantityDrawingDetailSeq || stage.querySelector('canvas.quantity-pdf-canvas') !== base || quantityDrawingZoom <= 1.05) return;
           const ctx = canvas.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.imageSmoothingQuality = 'high';
           for (const t of tiles) if (t.img) ctx.drawImage(t.img, (t.c * tsPt - x0) * k, (t.r * tsPt - y0) * k, (t.img.width / lv.ppp) * k, (t.img.height / lv.ppp) * k);
-          canvas.style.cssText = `position:absolute !important;left:${lx}px !important;top:${ly}px !important;width:${lw}px !important;height:${lh}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;`;
-          stage.querySelector('canvas.quantity-drawing-detail')?.remove();
-          base.insertAdjacentElement('afterend', canvas);
+          canvas.style.cssText = `position:absolute !important;left:${left - br.left - board.clientLeft}px !important;top:${top - br.top - board.clientTop}px !important;width:${right - left}px !important;height:${bottom - top}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;z-index:1;`; canvas.dataset.z = String(rz); canvas.dataset.px = String(rpx); canvas.dataset.py = String(rpy);
+          quantityRemoveDetailCanvas();
+          board.appendChild(canvas); quantitySyncDetailOverlay();
           quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s (img L' + lv.ppp + ') · z' + z.toFixed(1) + ' · ' + Math.round(br.width) + '×' + Math.round(br.height) + ' · dpr' + dpr.toFixed(1) + ' · ' + (innerWidth > innerHeight ? 'H' : 'V'));
           // Beyond the finest tile level the image would be upscaled (blurry): refine with the live vector tile.
           if (need <= meta.levels[meta.levels.length - 1].ppp * 1.1) return;
@@ -5883,12 +5897,12 @@ Object.assign(APP_TRANSLATIONS.en, {
         const viewport = page.getViewport({ scale, offsetX: -((left - cr.left) / z) * z * dpr, offsetY: -((top - cr.top) / z) * z * dpr });
         const canvas = document.createElement('canvas'); canvas.className = 'quantity-drawing-detail';
         canvas.width = Math.ceil((right - left) * dpr); canvas.height = Math.ceil((bottom - top) * dpr);
-        canvas.style.cssText = `position:absolute !important;left:${lx}px !important;top:${ly}px !important;width:${lw}px !important;height:${lh}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;`;
+        canvas.style.cssText = `position:absolute !important;left:${left - br.left - board.clientLeft}px !important;top:${top - br.top - board.clientTop}px !important;width:${right - left}px !important;height:${bottom - top}px !important;min-width:0 !important;min-height:0 !important;max-width:none !important;max-height:none !important;margin:0 !important;object-fit:fill !important;pointer-events:none;z-index:1;`; canvas.dataset.z = String(rz); canvas.dataset.px = String(rpx); canvas.dataset.py = String(rpy);
         const task = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport }); quantityDrawingDetailTask = task;
         await task.promise;
         if (stage.querySelector('canvas.quantity-pdf-canvas') !== base || quantityDrawingZoom <= 1.05) return;
-        stage.querySelector('canvas.quantity-drawing-detail')?.remove();
-        base.insertAdjacentElement('afterend', canvas);
+        quantityRemoveDetailCanvas();
+        board.appendChild(canvas); quantitySyncDetailOverlay();
         quantityDrawingDetailStatus('Sharp ✓ ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s'); setTimeout(() => { const el = document.querySelector('.quantity-detail-status'); if (el && /^Sharp ✓/.test(el.textContent)) el.remove(); }, 6000);
       } catch (err) { if (err?.name === 'RenderingCancelledException') return; console.warn('Drawing detail render failed:', err); quantityDrawingDetailStatus('Sharpen failed: ' + String(err?.message || err).slice(0, 80)); }
     }
@@ -6019,17 +6033,21 @@ Object.assign(APP_TRANSLATIONS.en, {
       const stageWidth = Math.max(1, stage.clientWidth || stage.offsetWidth);
       const stageHeight = Math.max(1, stage.clientHeight || stage.offsetHeight);
       if (!media) return { stageWidth, stageHeight, left: 0, top: 0, width: stageWidth, height: stageHeight };
+      // The plan's own box can be smaller than the stage (portrait iPad: the stage is taller than the plan),
+      // so letterbox inside the media element's real box, not inside the stage.
+      const boxLeft = media.offsetLeft || 0, boxTop = media.offsetTop || 0;
+      const boxWidth = Math.max(1, media.offsetWidth || stageWidth), boxHeight = Math.max(1, media.offsetHeight || stageHeight);
       let mediaWidth = Number(media.naturalWidth || media.videoWidth || media.width || 0);
       let mediaHeight = Number(media.naturalHeight || media.videoHeight || media.height || 0);
       if ((!mediaWidth || !mediaHeight) && media.getAttribute('data-pdf')) {
         mediaWidth = Number(media.width || stageWidth);
         mediaHeight = Number(media.height || stageHeight);
       }
-      if (!mediaWidth || !mediaHeight) return { stageWidth, stageHeight, left: 0, top: 0, width: stageWidth, height: stageHeight };
-      const scale = Math.min(stageWidth / mediaWidth, stageHeight / mediaHeight);
+      if (!mediaWidth || !mediaHeight) return { stageWidth, stageHeight, left: boxLeft, top: boxTop, width: boxWidth, height: boxHeight };
+      const scale = Math.min(boxWidth / mediaWidth, boxHeight / mediaHeight);
       const width = Math.max(1, mediaWidth * scale);
       const height = Math.max(1, mediaHeight * scale);
-      return { stageWidth, stageHeight, left: (stageWidth - width) / 2, top: (stageHeight - height) / 2, width, height };
+      return { stageWidth, stageHeight, left: boxLeft + (boxWidth - width) / 2, top: boxTop + (boxHeight - height) / 2, width, height };
     }
     function quantityTouchDistance(touches) {
       const dx = touches[0].clientX - touches[1].clientX; const dy = touches[0].clientY - touches[1].clientY;
@@ -6122,7 +6140,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       // Keep the optimistic marker inside the transformed stage. Appending it
       // directly to the board makes it appear once at 100%, then jump/duplicate
       // when zoom applies the stage transform.
-      const markerLayer = board?.querySelector('.quantity-drawing-stage') || board;
+      const markerLayer = board?.querySelector('.quantity-marker-layer') || board?.querySelector('.quantity-drawing-stage') || board;
       const optimisticMark = markerLayer ? document.createElement('button') : null;
       if (optimisticMark) {
         optimisticMark.className = 'quantity-marker';
