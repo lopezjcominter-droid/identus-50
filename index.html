@@ -759,7 +759,7 @@
             <option value="Lighting">Lighting</option>
             <option value="Underground">Underground</option>
           </select>
-          <div id="eventQuantityHint" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid #BFDBFE;border-radius:6px;background:#EFF6FF;color:#1E3A8A;font-size:12px;">Managed in Quantity Control: progress comes from the installed marks on the drawing.<br><button type="button" class="btn btn-primary" style="margin-top:8px;" onclick="openQuantityFromEvent()">Open Quantity Control</button></div>
+          <div id="eventQuantityHint" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid #BFDBFE;border-radius:6px;background:#EFF6FF;color:#1E3A8A;font-size:12px;">Progress for this system comes from Quantity Control (installed marks). Here you only add progress photos; the progress is not changed.<br><button type="button" class="btn btn-secondary" style="margin-top:8px;font-size:12px;" onclick="openQuantityFromEvent()">Open Quantity Control</button></div>
         </div>
 
         <div class="form-group">
@@ -11642,9 +11642,10 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       const quantityMode = typeof QUANTITY_SYSTEMS !== 'undefined' && quantityManages(currentEventUnit, system);
       const hint = document.getElementById('eventQuantityHint');
       if (hint) hint.style.display = quantityMode ? 'block' : 'none';
-      ['eventProgress', 'eventStatus', 'eventNotes', 'eventPhotos'].forEach(id => { const g = document.getElementById(id)?.closest('.form-group'); if (g) g.style.display = quantityMode ? 'none' : ''; });
+      // Quantity systems: photos (and an optional note) only; progress/status stay as Quantity Control sets them.
+      ['eventProgress', 'eventStatus'].forEach(id => { const g = document.getElementById(id)?.closest('.form-group'); if (g) g.style.display = quantityMode ? 'none' : ''; });
       const progress = document.getElementById('eventProgress'); if (progress) progress.required = !quantityMode;
-      const save = document.querySelector('#addEventModal button[type=submit]'); if (save) save.style.display = quantityMode ? 'none' : '';
+      const save = document.querySelector('#addEventModal button[type=submit]'); if (save) { save.style.display = ''; if (!save.disabled) save.textContent = quantityMode ? 'Save Photos' : 'Save Event'; }
     }
     function openQuantityFromEvent() {
       const unit = currentEventUnit; const system = document.getElementById('eventSystem')?.value;
@@ -11935,10 +11936,14 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       if (!await allowRemoteAction('event_write', 60)) return;
 
       const system = document.getElementById('eventSystem').value;
-      const progress = parseInt(document.getElementById('eventProgress').value);
-      const status = document.getElementById('eventStatus').value;
-      const notes = document.getElementById('eventNotes').value || `Inspection - ${progress}% complete`;
+      const photoOnly = quantityManages(currentEventUnit, system);
+      const curSys = currentEventUnit.systems?.[system] || {};
+      const progress = photoOnly ? (parseInt(curSys.progress) || 0) : parseInt(document.getElementById('eventProgress').value);
+      const status = photoOnly ? (curSys.status || progressToStatus(progress)) : document.getElementById('eventStatus').value;
+      const notes = document.getElementById('eventNotes').value || (photoOnly ? 'Progress photos' : `Inspection - ${progress}% complete`);
       const photoFiles = pendingEventPhotos.slice();
+      if (photoOnly && !photoFiles.length) { if (typeof toast === 'function') toast('Add at least one photo.'); return; }
+      const saveLabel = photoOnly ? 'Save Photos' : 'Save Event';
       const userBy = await ensureUserName();
       const saveBtn = event.submitter || document.querySelector('#addEventModal button[type=submit]');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
@@ -11949,7 +11954,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       try {
         photoBase64 = photoFiles.length > 0 ? await readAndCompressPhotos(photoFiles, 0.6, userBy) : [];
       } catch (error) {
-        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Event'; }
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = saveLabel; }
         if (typeof toast === 'function') toast(`Could not upload photos to Storage: ${error.message || 'connection error'}`);
         return;
       }
@@ -11995,7 +12000,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
           else {
           console.error('⚠️ unit system sync failed:', e);
           restoreEventState();
-          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Event'; }
+          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = saveLabel; }
           if (typeof toast === 'function') toast(`Could not save the event: ${e.message || 'connection error'}`);
           return;
           }
@@ -12054,7 +12059,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         } catch(e) {
           console.error('⚠️ Supabase sync failed (event save):', e);
           restoreEventState();
-          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Event'; }
+          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = saveLabel; }
           if (typeof toast === 'function') toast(`Could not save the event: ${e.message || 'connection error'}`);
           return;
         }
