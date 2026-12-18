@@ -4,7 +4,7 @@
 import { rest } from '../digest/core.mjs';
 import { fmtDate, fetchJpeg, setPhotoPx, DAY } from '../fireport/core.mjs';
 import { rgb } from 'pdf-lib';
-import { createDoc, C } from './kit.mjs';
+import { createDoc, C, appLink } from './kit.mjs';
 
 const QUANTITY_SYSTEMS = ['Rough-In', 'Trim-Out', 'Fire Alarm', 'Data', 'Wiring', 'Lighting'];
 const label = n => (n === 'Electric Panel' ? 'Electrical Panel / Load Center' : n);
@@ -19,6 +19,10 @@ async function restAll(path, pageSize = 500) {
   return out;
 }
 const unitLabel = (ctx, id) => { const u = ctx.unitInfo.get(id); return u ? `${u.apt}` : String(id || '—').slice(0, 8); };
+const T = x => (x && typeof x === 'object' ? x.t : x);
+// Link to the unit in the app (tab = details tab: overview, inspections, …) or to a main tab.
+const unitUrl = (ctx, id, tab = 'overview') => { const u = ctx.unitInfo.get(id); return u ? appLink(ctx.projectId, { go: 'unit', apt: u.apt, b: u.building, f: u.floor, tab }) : appLink(ctx.projectId, {}); };
+const unitCell = (ctx, id, tab) => ({ t: unitLabel(ctx, id), url: unitUrl(ctx, id, tab) });
 const unitWhere = (ctx, id) => { const u = ctx.unitInfo.get(id); return u ? [u.building, u.floor].filter(Boolean).join(' · ') : ''; };
 const prefetch = async urls => { for (let k = 0; k < urls.length; k += 12) await Promise.all(urls.slice(k, k + 12).map(fetchJpeg)); };
 
@@ -56,10 +60,10 @@ export async function punchReport(ctx) {
     const photos = photosOf.get(r.id) || []; const desc = d.wrap(r.title || r.comment || 'No description', 9.5, d.bold, d.W - 2 * d.M - 20);
     d.need(30 + desc.length * 12 + (photos.length ? 105 : 0));
     const top = d.y; const age = daysOpen(r); const col = age > 7 ? C.RED : age > 3 ? C.AMBER : C.GRAY;
-    d.page.drawText(`Unit ${unitLabel(ctx, r.unit_id)}`, { x: d.M + 10, y: d.y - 9, size: 10, font: d.bold, color: C.DARK });
+    d.linkText(`Unit ${unitLabel(ctx, r.unit_id)}`, d.M + 10, d.y - 9, 10, d.bold, unitUrl(ctx, r.unit_id));
     d.page.drawText(unitWhere(ctx, r.unit_id) + (r.type ? ` · ${r.type}` : '') + ` · ${r.priority || 'Medium'}`, { x: d.M + 70, y: d.y - 9, size: 8, font: d.font, color: C.GRAY });
     const tag = `${age} days open`; const tw = d.bold.widthOfTextAtSize(tag, 8) + 12; d.page.drawRectangle({ x: d.W - d.M - tw - 6, y: d.y - 12, width: tw, height: 13, color: col }); d.page.drawText(tag, { x: d.W - d.M - tw, y: d.y - 9, size: 8, font: d.bold, color: rgb(1, 1, 1) });
-    d.y -= 24; desc.forEach(l => { d.page.drawText(l, { x: d.M + 10, y: d.y, size: 9.5, font: d.bold, color: C.DARK }); d.y -= 12; });
+    d.y -= 24; const pUrl = appLink(ctx.projectId, { go: 'punch', id: r.id }); desc.forEach(l => { d.linkText(l, d.M + 10, d.y, 9.5, d.bold, pUrl, C.DARK); d.y -= 12; });
     if (photos.length) {
       const pw = (d.W - 2 * d.M - 30) / 3; let x = d.M + 10; const ph = 100;
       for (const u of photos) { const img = await fetchJpeg(u); if (!img) continue; try { const e = img.png ? await d.pdf.embedPng(img.buf) : await d.pdf.embedJpg(img.buf); const s = Math.min(pw / e.width, ph / e.height); d.page.drawImage(e, { x: x + (pw - e.width * s) / 2, y: d.y - ph + (ph - e.height * s) / 2, width: e.width * s, height: e.height * s }); } catch (_) {} x += pw + 5; }
@@ -69,7 +73,7 @@ export async function punchReport(ctx) {
   }
   d.section('Closed this week');
   if (!closedWeek.length) d.note('No items closed this week.');
-  else d.table([{ h: 'Unit', w: 1 }, { h: 'Item', w: 5 }, { h: 'Closed', w: 1.4 }, { h: 'By', w: 1.6 }], closedWeek.map(r => [unitLabel(ctx, r.unit_id), r.title || r.comment || '', fmtDate(r.closed_at, ctx.tz), r.closed_by || '']));
+  else d.table([{ h: 'Unit', w: 1 }, { h: 'Item', w: 5 }, { h: 'Closed', w: 1.4 }, { h: 'By', w: 1.6 }], closedWeek.map(r => [unitCell(ctx, r.unit_id), { t: r.title || r.comment || '', url: appLink(ctx.projectId, { go: 'punch', id: r.id }), color: C.DARK }, fmtDate(r.closed_at, ctx.tz), r.closed_by || '']));
   const bytes = await d.finish();
   return { key: 'punch', filename: fname(ctx.name, 'Punch_List', ctx.now), bytes, vars: { punch_open: open.length, punch_old: old.length, punch_closed_week: closedWeek.length, punch_new_week: newWeek.length },
     lines: [`Punch List: ${open.length} open (${old.length} open more than 7 days), ${closedWeek.length} closed this week`] };
@@ -91,11 +95,11 @@ export async function inspectionsReport(ctx) {
   d.section('This week by inspection type');
   if (!byType.length) d.note('No inspections were recorded this week.'); else d.table([{ h: 'Inspection', w: 5 }, { h: 'Done', w: 1 }, { h: 'Passed', w: 1 }, { h: 'Failed', w: 1 }], byType);
   d.section('Inspections this week');
-  if (week.length) d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 2.2 }, { h: 'Inspection', w: 3 }, { h: 'Inspector', w: 2 }, { h: 'Date', w: 1.4 }, { h: 'Result', w: 1.3, bold: true, color: r => (r[5].startsWith('FAIL') ? C.RED : C.GREEN) }],
-    week.slice().sort((a, b) => Number(failed(b)) - Number(failed(a)) || Date.parse(b.created_at) - Date.parse(a.created_at)).map(r => [unitLabel(ctx, r.unit_id), unitWhere(ctx, r.unit_id), types.get(r.inspection_type_id) || '', r.inspector_name || '', fmtDate(r.created_at, ctx.tz), failed(r) ? `FAIL (${r.fail_count})` : 'PASS']));
+  if (week.length) d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 2.2 }, { h: 'Inspection', w: 3 }, { h: 'Inspector', w: 2 }, { h: 'Date', w: 1.4 }, { h: 'Result', w: 1.3, bold: true, color: r => (T(r[5]).startsWith('FAIL') ? C.RED : C.GREEN) }],
+    week.slice().sort((a, b) => Number(failed(b)) - Number(failed(a)) || Date.parse(b.created_at) - Date.parse(a.created_at)).map(r => [unitCell(ctx, r.unit_id, 'inspections'), unitWhere(ctx, r.unit_id), types.get(r.inspection_type_id) || '', r.inspector_name || '', fmtDate(r.created_at, ctx.tz), { t: failed(r) ? `FAIL (${r.fail_count})` : 'PASS', url: unitUrl(ctx, r.unit_id, 'inspections'), color: failed(r) ? C.RED : C.GREEN }]));
   d.section('Still failing (latest result per unit and inspection)');
   if (!openFails.length) d.note('None.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 2.2 }, { h: 'Inspection', w: 3 }, { h: 'Failed items', w: 1.3 }, { h: 'Last inspected', w: 1.6 }],
-    openFails.sort((a, b) => Number(b.fail_count) - Number(a.fail_count)).map(r => [unitLabel(ctx, r.unit_id), unitWhere(ctx, r.unit_id), types.get(r.inspection_type_id) || '', String(r.fail_count), fmtDate(r.created_at, ctx.tz)]));
+    openFails.sort((a, b) => Number(b.fail_count) - Number(a.fail_count)).map(r => [unitCell(ctx, r.unit_id, 'inspections'), unitWhere(ctx, r.unit_id), types.get(r.inspection_type_id) || '', String(r.fail_count), fmtDate(r.created_at, ctx.tz)]));
   const bytes = await d.finish();
   return { key: 'inspections', filename: fname(ctx.name, 'Inspections', ctx.now), bytes, vars: { insp_week: week.length, insp_failed_week: failedWeek.length, insp_still_failing: openFails.length },
     lines: [`Inspections: ${week.length} this week (${failedWeek.length} with failures), ${openFails.length} still failing`] };
@@ -153,7 +157,7 @@ export async function quantityReport(ctx) {
   d.section('Units with the most items remaining');
   const rem = new Map(); perUnit.forEach(u => rem.set(u.unit, (rem.get(u.unit) || 0) + (u.take - u.inst)));
   const top = [...rem.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 25);
-  if (!top.length) d.note('Nothing remaining.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 3 }, { h: 'Items remaining', w: 1.5 }], top.map(([id, v]) => [unitLabel(ctx, id), unitWhere(ctx, id), String(v)]));
+  if (!top.length) d.note('Nothing remaining.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 3 }, { h: 'Items remaining', w: 1.5 }], top.map(([id, v]) => [unitCell(ctx, id, 'overview'), unitWhere(ctx, id), String(v)]));
   if (photos.length) { d.newPage(); d.section('Progress photos this week'); await d.photos(photos.map(p => ({ img: p.img, cap1: `Unit ${p.unit} · ${label(p.system)}`, cap2: `${fmtDate(p.t, ctx.tz)}${p.by ? ' · ' + p.by : ''}` }))); }
   const bytes = await d.finish();
   return { key: 'quantity', filename: fname(ctx.name, 'Quantity', ctx.now), bytes, vars: { qty_pct: pct(totalInst, totalTake), qty_installed: totalInst, qty_remaining: Math.max(0, totalTake - totalInst) },
@@ -172,11 +176,11 @@ export async function finalReport(ctx) {
   d.heading();
   d.kpis([[tasks.length, 'Ready for final inspection', C.BLUE], [passed.length, 'Official Final passed', C.GREEN], [failedR.length, 'Official Final failed', C.RED], [Math.max(0, totalUnits - passed.length), 'Units without a pass', C.DARK]]);
   d.section('Units ready for final inspection');
-  if (!tasks.length) d.note('No units are waiting for the final inspection.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Building', w: 3 }, { h: 'Ready since', w: 1.6 }], tasks.map(t => [String(t.apt), t.payload?.building || '', t.completed_at ? fmtDate(t.completed_at, ctx.tz) : '']));
+  if (!tasks.length) d.note('No units are waiting for the final inspection.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Building', w: 3 }, { h: 'Ready since', w: 1.6 }], tasks.map(t => [{ t: String(t.apt), url: appLink(ctx.projectId, { go: 'official', apt: String(t.apt), b: t.payload?.building || '' }) }, t.payload?.building || '', t.completed_at ? fmtDate(t.completed_at, ctx.tz) : '']));
   d.section('Official Final results');
   if (!recs.length) d.note('No Official Final results have been recorded yet.');
-  else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 2.6 }, { h: 'Result', w: 1.6, bold: true, color: r => (/pass/i.test(r[2]) ? C.GREEN : /fail/i.test(r[2]) ? C.RED : C.GRAY) }, { h: 'Date', w: 1.5 }, { h: 'Inspector', w: 2 }],
-    recs.slice().sort((a, b) => Number(/fail/i.test(result(b))) - Number(/fail/i.test(result(a))) || String(a.unit_number).localeCompare(String(b.unit_number), undefined, { numeric: true })).map(r => [String(r.unit_number), [r.building, r.floor].filter(Boolean).join(' · '), result(r), r.current?.date ? fmtDate(r.current.date, ctx.tz) : '', r.current?.inspector || '']));
+  else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 2.6 }, { h: 'Result', w: 1.6, bold: true, color: r => (/pass/i.test(T(r[2])) ? C.GREEN : /fail/i.test(T(r[2])) ? C.RED : C.GRAY) }, { h: 'Date', w: 1.5 }, { h: 'Inspector', w: 2 }],
+    recs.slice().sort((a, b) => Number(/fail/i.test(result(b))) - Number(/fail/i.test(result(a))) || String(a.unit_number).localeCompare(String(b.unit_number), undefined, { numeric: true })).map(r => { const url = appLink(ctx.projectId, { go: 'official', apt: String(r.unit_number), b: r.building || '' }); return [{ t: String(r.unit_number), url }, [r.building, r.floor].filter(Boolean).join(' · '), { t: result(r), url, color: /pass/i.test(result(r)) ? C.GREEN : /fail/i.test(result(r)) ? C.RED : C.GRAY }, r.current?.date ? fmtDate(r.current.date, ctx.tz) : '', r.current?.inspector || '']; }));
   const bytes = await d.finish();
   return { key: 'final', filename: fname(ctx.name, 'Official_Final', ctx.now), bytes, vars: { final_ready: tasks.length, final_passed: passed.length, final_failed: failedR.length },
     lines: [`Official Final: ${tasks.length} units ready for inspection, ${passed.length} passed, ${failedR.length} failed`] };

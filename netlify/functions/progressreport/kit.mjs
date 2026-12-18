@@ -1,8 +1,10 @@
 // Small PDF toolkit shared by the weekly reports (same look as the Field Issues report).
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import { safe, fmtDate, fetchJpeg, APP_URL } from '../fireport/core.mjs';
 
-export const C = { BLUE: rgb(0.043, 0.325, 0.58), GRAY: rgb(0.39, 0.45, 0.55), DARK: rgb(0.06, 0.09, 0.16), RED: rgb(0.86, 0.15, 0.15), GREEN: rgb(0.09, 0.64, 0.29), AMBER: rgb(0.85, 0.47, 0.02), LINE: rgb(0.89, 0.91, 0.94), HEAD: rgb(0.945, 0.96, 0.976) };
+// Deep link into the app: ?project=…&go=unit|punch|official|quantity&apt=…&b=…&f=…&tab=…&id=…
+export const appLink = (projectId, params) => `${APP_URL}/?${new URLSearchParams({ project: projectId, ...params }).toString()}`;
+export const C = { BLUE: rgb(0.043, 0.325, 0.58), GRAY: rgb(0.39, 0.45, 0.55), DARK: rgb(0.06, 0.09, 0.16), RED: rgb(0.86, 0.15, 0.15), GREEN: rgb(0.09, 0.64, 0.29), AMBER: rgb(0.85, 0.47, 0.02), LINE: rgb(0.89, 0.91, 0.94), HEAD: rgb(0.945, 0.96, 0.976), LINK: rgb(0.02, 0.37, 0.76) };
 const W = 612, H = 792, M = 36;
 
 export async function createDoc({ title, project, tz, now, since }) {
@@ -19,6 +21,13 @@ export async function createDoc({ title, project, tz, now, since }) {
     page.drawText(safe(wk), { x: W - M - font.widthOfTextAtSize(safe(wk), 9), y: y - 27, size: 9, font, color: C.GRAY });
     page.drawRectangle({ x: M, y: y - 60, width: W - 2 * M, height: 2.5, color: C.BLUE });
     d.y = y - 76;
+  };
+  // Underlined blue text that opens the app on the item (a PDF link annotation; no URL is shown).
+  d.linkText = (t, x, y, size, f, url, color = C.LINK, page = d.page) => {
+    const txt = safe(t); const w = f.widthOfTextAtSize(txt, size);
+    page.drawText(txt, { x, y, size, font: f, color });
+    page.drawLine({ start: { x, y: y - 1.5 }, end: { x: x + w, y: y - 1.5 }, thickness: 0.6, color });
+    if (url) page.node.addAnnot(pdf.context.register(pdf.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [x, y - 3, x + w, y + size], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) } })));
   };
   d.need = h => { if (d.y - h < M + 30) d.newPage(); };
   d.text = (t, x, size = 9, f = font, color = C.DARK) => d.page.drawText(safe(t), { x, y: d.y, size, font: f, color });
@@ -39,7 +48,7 @@ export async function createDoc({ title, project, tz, now, since }) {
     head();
     for (const r of rows) {
       if (d.y - rowH < M + 30) { d.newPage(); head(); }
-      cols.forEach((c, k) => { const v = safe(r[k] ?? ''); const mw = c.w * scale - 8; let t = v; while (t.length > 1 && font.widthOfTextAtSize(t, 8.5) > mw) t = t.slice(0, -1); d.page.drawText(t, { x: xs[k] + 4, y: d.y - 11, size: 8.5, font: c.bold ? bold : font, color: (c.color && c.color(r)) || C.DARK }); });
+      cols.forEach((c, k) => { const cell = r[k] ?? ''; const v = safe(typeof cell === 'object' ? cell.t : cell); const mw = c.w * scale - 8; let t = v; while (t.length > 1 && font.widthOfTextAtSize(t, 8.5) > mw) t = t.slice(0, -1); if (typeof cell === 'object' && cell.url) d.linkText(t, xs[k] + 4, d.y - 11, 8.5, c.bold ? bold : font, cell.url, cell.color || C.LINK); else d.page.drawText(t, { x: xs[k] + 4, y: d.y - 11, size: 8.5, font: c.bold ? bold : font, color: (c.color && c.color(r)) || C.DARK }); });
       d.y -= rowH; d.page.drawLine({ start: { x: M, y: d.y + 1 }, end: { x: W - M, y: d.y + 1 }, thickness: 0.5, color: C.LINE });
     }
     d.y -= 20;
