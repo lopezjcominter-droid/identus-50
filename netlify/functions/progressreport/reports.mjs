@@ -6,7 +6,7 @@ import { fmtDate, fetchJpeg, setPhotoPx, DAY } from '../fireport/core.mjs';
 import { rgb } from 'pdf-lib';
 import { createDoc, C, appLink } from './kit.mjs';
 
-const QUANTITY_SYSTEMS = ['Rough-In', 'Trim-Out', 'Fire Alarm', 'Data', 'Wiring', 'Lighting'];
+const QUANTITY_SYSTEMS = ['Rough-In', 'Trim-Out', 'Fire Alarm', 'Data', 'Lighting']; // Wiring is left out of the Quantity report (it counts points, not cable)
 const label = n => (n === 'Electric Panel' ? 'Electrical Panel / Load Center' : n);
 const stamp = now => new Date(now).toISOString().slice(0, 10);
 const fname = (name, kind, now) => `${name.replace(/[^\w]+/g, '_')}_${kind}_${stamp(now)}.pdf`;
