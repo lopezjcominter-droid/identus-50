@@ -11449,10 +11449,11 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
 
     async function syncUnitSystem(u, system) {
       try {
+        if (u.isSpecialArea) { await saveAreaSystems(u); return; } // hallways etc.: deleted photos / undone events
         if (!u.id || !sbClient || window.location.protocol === 'file:' || LOCAL_PROJECT_MODE) return;
         const sd = u.systems[system];
         await syncUnitSystemSafe(u, system);
-      } catch (e) { console.warn('sync photo delete failed', e); }
+      } catch (e) { console.warn('sync photo delete failed', e); if (u?.isSpecialArea && typeof toast === 'function') toast(`Could not save the change: ${e.message || 'connection error'}`); }
     }
 
     function deleteUnitPhoto(system, evIdx, imgIdx) {
