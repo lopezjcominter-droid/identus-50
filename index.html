@@ -1579,6 +1579,32 @@ Object.assign(APP_TRANSLATIONS.en, {
       return Array.isArray(rows) && rows[0] ? rows[0] : null;
     }
 
+    // Special areas (hallways…) are not rows of the units table, so their per-system progress, photos and
+    // events are saved in quantity_area_states under their own key (the Quantity data uses other keys).
+    const areaSystemsKey = area => `systems::${area.building}::${area.floor}::${area.name}`;
+    async function loadAreaSystems(attempt = 0) {
+      if (!specialAreaData.length) return;
+      if (!sbClient || !PROJECT_ID) { if (attempt < 10) setTimeout(() => loadAreaSystems(attempt + 1), 1500); return; }
+      try {
+        const { data: rows, error } = await sbClient.from('quantity_area_states').select('area_key,payload').eq('project_id', PROJECT_ID).like('area_key', 'systems::%');
+        if (error) throw error;
+        const byKey = new Map((rows || []).map(row => [row.area_key, row.payload?.systems || {}]));
+        let changed = false;
+        specialAreaData.forEach(area => {
+          const saved = byKey.get(areaSystemsKey(area)); if (!saved) return;
+          Object.entries(saved).forEach(([system, value]) => { if (area.systems?.[system] && value) { area.systems[system] = { ...area.systems[system], ...value }; changed = true; } });
+        });
+        if (changed && typeof renderSpecialAreas === 'function') { renderSpecialAreas(); if (typeof updateMetrics === 'function') updateMetrics(); if (typeof updateCharts === 'function') updateCharts(); }
+      } catch (error) { console.warn('Special area progress unavailable.', error); }
+    }
+    async function saveAreaSystems(area) {
+      if (!sbClient || !PROJECT_ID) throw new Error('not connected');
+      const systems = {};
+      Object.entries(area.systems || {}).forEach(([system, value]) => { if ((value?.events || []).length || Number(value?.photos) > 0) systems[system] = { progress: value.progress || 0, status: value.status || 'Not Started', photos: value.photos || 0, events: value.events || [] }; });
+      const { error } = await sbClient.from('quantity_area_states').upsert({ project_id: PROJECT_ID, area_key: areaSystemsKey(area), payload: { systems }, updated_at: new Date().toISOString() }, { onConflict: 'project_id,area_key' });
+      if (error) throw error;
+    }
+
     function rebuildRemoteSpecialAreas(residentialConfigs) {
       const normalized = (residentialConfigs || []).filter(cfg => cfg && cfg.name);
       specialAreaData = normalized.flatMap(cfg => (Array.isArray(cfg.specialAreas) ? cfg.specialAreas : []).flatMap((area, index) => {
@@ -1592,6 +1618,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         }));
       }));
       filters.specialAreas = new Set(specialAreaData.map(area => area.id));
+      loadAreaSystems();
     }
     window.addEventListener('DOMContentLoaded', () => {
       applyProjectName();
@@ -4054,7 +4081,8 @@ Object.assign(APP_TRANSLATIONS.en, {
       state.items = Array.isArray(state.items) && state.items.length ? state.items : (systemConfigured ? quantityDefaultItems() : []);
       state.markers = Array.isArray(state.markers) ? state.markers : [];
       state.installedCounts = state.installedCounts && typeof state.installedCounts === 'object' ? state.installedCounts : {};
-      if (state._marksLoaded == null) state._marksLoaded = quantityUsesLocalStorage();
+      // Special areas (hallways…) keep their marks inside their saved state (quantity_area_states), so there is nothing to load later.
+      if (state._marksLoaded == null) state._marksLoaded = quantityUsesLocalStorage() || !!unit?.isSpecialArea;
       state.history = Array.isArray(state.history) ? state.history : [];
       state.revisions = Array.isArray(state.revisions) ? state.revisions : [];
       state.revisionDrawings = state.revisionDrawings && typeof state.revisionDrawings === 'object' ? state.revisionDrawings : {};
@@ -11961,7 +11989,8 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       }
 
       // Find and update the unit in memory
-      const unit = data.find(u => u.apt === currentEventUnit.apt && u.building === currentEventUnit.building && u.floor === currentEventUnit.floor);
+      const areaTarget = currentEventUnit.isSpecialArea ? specialAreaData.find(a => a.id === currentEventUnit.id) : null;
+      const unit = areaTarget || data.find(u => u.apt === currentEventUnit.apt && u.building === currentEventUnit.building && u.floor === currentEventUnit.floor);
       const previousSystemState = unit?.systems?.[system] ? JSON.parse(JSON.stringify(unit.systems[system])) : null;
       const restoreEventState = () => {
         if (!unit || !previousSystemState) return;
@@ -11993,7 +12022,21 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         return false;
       };
       let savedOnDevice = false;
-      if (window.__photoUploadDeferred && keepOnDevice()) savedOnDevice = true;
+      if (areaTarget) {
+        // Hallways and other special areas: save in quantity_area_states (no unit row, no offline queue).
+        try {
+          if (window.__photoUploadDeferred) throw new Error('the photos could not be uploaded (no signal). Try again when the connection is back');
+          await saveAreaSystems(areaTarget);
+        } catch (e) {
+          console.error('⚠️ special area save failed:', e);
+          restoreEventState();
+          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = saveLabel; }
+          if (typeof toast === 'function') toast(`Could not save the event: ${e.message || 'connection error'}`);
+          return;
+        }
+        savedOnDevice = true;
+      }
+      if (window.__photoUploadDeferred && !areaTarget && keepOnDevice()) savedOnDevice = true;
       if (!savedOnDevice && unit && unit.id && sbClient && window.location.protocol !== 'file:' && !LOCAL_PROJECT_MODE) {
         // Update only this unit/system (no delete-all + reinsert: faster and never leaves a system "not applicable")
         try { await syncUnitSystemSafe(unit, system); } catch (e) {
