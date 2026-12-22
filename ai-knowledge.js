@@ -426,8 +426,10 @@ body.aic-open{overflow:hidden;position:fixed;width:100%;height:100%}
   }
   async function chatOpenCitation(c) {
     const sb = client(); if (!sb || !c.documentId) return;
-    // Open the tab right away (inside the tap) so the browser does not block it.
-    const tab = window.open('about:blank', '_blank');
+    // PDFs open in a layer on top of the app (see chatDocOverlay). Other files
+    // open in a new tab, opened right away (inside the tap) so it is not blocked.
+    const knownPath = documents.find(d => d.id === c.documentId)?.storage_path;
+    const tab = (!knownPath || !/\.pdf$/i.test(knownPath)) ? window.open('about:blank', '_blank') : null;
     let path = documents.find(d => d.id === c.documentId)?.storage_path;
     if (!path) { const r = await sb.from('ai_documents').select('storage_path').eq('id', c.documentId).maybeSingle(); path = r.data?.storage_path; }
     if (!path) { tab?.close(); return; }
@@ -446,7 +448,37 @@ body.aic-open{overflow:hidden;position:fixed;width:100%;height:100%}
     void isIOS;
     const target = !/\.pdf$/i.test(path) ? data.signedUrl
       : `pdf-viewer.html#${new URLSearchParams({ b: BUCKET, f: path, p: page, t: title }).toString()}`;
+    if (/\.pdf$/i.test(path)) { tab?.close(); chatDocOverlay(target, title); return; }
     if (tab) tab.location.href = target; else window.open(target, '_blank');
+  }
+  // Document layer on top of the app: the dashboard and the chat stay alive
+  // underneath, so closing it (button, swipe from the left edge, or the
+  // browser/iPad back gesture) returns exactly where the user was.
+  function chatDocOverlay(url, title) {
+    document.getElementById('aiDocLayer')?.remove();
+    const es = /^es/i.test(document.documentElement.lang || (() => { try { return localStorage.getItem('cfg_language'); } catch (_) { return ''; } })() || '');
+    const layer = document.createElement('div'); layer.id = 'aiDocLayer'; layer.setAttribute('data-no-translate', '');
+    layer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#0F172A;display:flex;flex-direction:column;';
+    const bar = document.createElement('div');
+    bar.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:#0F172A;color:#fff;';
+    const back = document.createElement('button'); back.type = 'button'; back.textContent = es ? '‹ Volver al chat' : '‹ Back to chat';
+    back.style.cssText = 'border:0;border-radius:8px;background:#fff;color:#0F172A;font-weight:700;font-size:15px;padding:9px 14px;cursor:pointer;';
+    const name = document.createElement('b'); name.textContent = title || ''; name.style.cssText = 'flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    bar.append(back, name);
+    const frame = document.createElement('iframe'); frame.src = url; frame.title = title || 'Document'; frame.style.cssText = 'flex:1 1 auto;width:100%;border:0;background:#334155;';
+    // Invisible strip on the left edge: swipe right to close.
+    const edge = document.createElement('div'); edge.style.cssText = 'position:absolute;left:0;bottom:0;width:22px;top:56px;z-index:2;touch-action:none;';
+    let sx = null;
+    const close = (fromPop) => { document.removeEventListener('keydown', onKey); window.removeEventListener('popstate', onPop); layer.remove(); if (!fromPop && history.state?.aiDoc) history.back(); };
+    const onPop = () => close(true);
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    edge.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
+    edge.addEventListener('touchmove', e => { if (sx !== null && e.touches[0].clientX - sx > 50) { sx = null; close(); } }, { passive: true });
+    edge.addEventListener('touchend', () => { sx = null; });
+    back.onclick = () => close();
+    layer.append(bar, frame, edge); document.body.appendChild(layer);
+    try { history.pushState({ aiDoc: 1 }, '', location.href); } catch (_) {}
+    window.addEventListener('popstate', onPop); document.addEventListener('keydown', onKey);
   }
   // Takeoff: count symbols on the chosen sheet, one quarter per call in parallel.
   async function chatTakeoff(t, question, waiting, token) {
