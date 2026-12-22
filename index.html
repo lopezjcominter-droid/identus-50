@@ -4688,6 +4688,38 @@ Object.assign(APP_TRANSLATIONS.en, {
         }, 'image/webp', 0.9);
       } catch (_) {}
     }
+    // Warm the plans of the selected building in the background (every floor
+    // plan and every special-area drawing, e.g. Hallways), so changing floor
+    // or opening another Hallway finds the PDF already downloaded. Runs when
+    // the browser is idle, one file at a time, capped, and never on a data-saver
+    // connection. Cache keys are Storage paths, the same ones the viewers use.
+    const quantityPreviewRetries = new Map();
+    const quantityPreloaded = new Set();
+    let quantityPreloadTimer = null, quantityPreloadBytes = 0;
+    function quantitySchedulePreload() {
+      if (quantityUsesLocalStorage() || navigator.connection?.saveData) return;
+      clearTimeout(quantityPreloadTimer);
+      quantityPreloadTimer = setTimeout(() => (window.requestIdleCallback || (fn => setTimeout(fn, 300)))(quantityPreloadPlans), 2500);
+    }
+    async function quantityPreloadPlans() {
+      try {
+        if (!quantityRemoteReady || document.hidden) return;
+        const building = document.getElementById('quantityBuildingSelect')?.value || '';
+        const paths = []; const add = path => { if (path && quantityIsStoragePath(path) && !quantityPreloaded.has(path) && !paths.includes(path)) paths.push(path); };
+        Object.entries(quantityStore().sitePlans || {}).filter(([key]) => key.startsWith(`${building}::`)).forEach(([, plan]) => add(plan?.storagePath));
+        quantityAllUnits().filter(unit => unit.isSpecialArea && String(unit.building) === building).forEach(unit => add(quantityEffectiveDrawing(unit, {})?.storagePath));
+        for (const path of paths) {
+          if (quantityPreloadBytes > 40 * 1024 * 1024) break;
+          quantityPreloaded.add(path);
+          try {
+            const url = await quantityStoragePreviewUrl(path);
+            if (!url) { quantityPreloaded.delete(path); continue; }
+            if (!quantityPdfBlobCache.has(path)) quantityPreloadBytes += (await quantityPdfBytes(path, url)).byteLength;
+          } catch (_) { quantityPreloaded.delete(path); }
+          await new Promise(resolve => setTimeout(resolve, 150));
+        }
+      } catch (_) { /* best effort */ }
+    }
     async function quantityPdfBytes(key, source) {
       let blob = quantityPdfBlobCache.get(key);
       if (blob) { quantityPdfBlobCache.delete(key); quantityPdfBlobCache.set(key, blob); }
@@ -6308,6 +6340,9 @@ Object.assign(APP_TRANSLATIONS.en, {
       if (drawing?.storagePath && !drawing.dataUrl) {
         const requestedSystem = quantityCurrentSystem;
         quantityStoragePreviewUrl(drawing.storagePath).then(url => {
+          // The preview URL request failed or timed out: try again (twice at most) instead of staying on "Loading drawing…".
+          if (!url) { const tries = quantityPreviewRetries.get(drawing.storagePath) || 0; if (tries < 2) { quantityPreviewRetries.set(drawing.storagePath, tries + 1); setTimeout(() => { if (quantityCurrentUnit) quantityScheduleUnitRender(); }, 2500); } return; }
+          quantityPreviewRetries.delete(drawing.storagePath);
           if (url && quantityCurrentUnit && quantityCurrentSystem === requestedSystem && quantityEffectiveDrawing(quantityCurrentUnit, quantityUnitState(quantityCurrentUnit))?.storagePath === drawing.storagePath) quantityScheduleUnitRender();
         }).catch(error => console.warn('Quantity drawing preview unavailable:', error));
       }
@@ -6390,6 +6425,7 @@ Object.assign(APP_TRANSLATIONS.en, {
     }
     function renderQuantityControl() {
       const select = document.getElementById('quantityFloorSelect'); const buildingSelect = document.getElementById('quantityBuildingSelect'); if (!select || !buildingSelect) return;
+      quantitySchedulePreload();
       const allUnits = quantityAllUnits();
       const buildings = [...new Set(allUnits.map(unit => String(unit.building || '')))].filter(Boolean);
       const previousBuilding = buildingSelect.value; buildingSelect.innerHTML = buildings.map(building => `<option value="${officialFinalEscape(building)}">${officialFinalEscape(building)}</option>`).join('');
