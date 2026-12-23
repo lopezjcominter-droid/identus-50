@@ -30,6 +30,7 @@
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"></script>
   <script src="js/inapp-reports.js"></script>
   <script src="js/signed-urls.js"></script>
+  <script src="js/photo-queue.js"></script>
   <script>
     // Monitor Supabase library loading
     window.addEventListener('load', () => {
@@ -1594,16 +1595,61 @@ Object.assign(APP_TRANSLATIONS.en, {
           const saved = byKey.get(areaSystemsKey(area)); if (!saved) return;
           Object.entries(saved).forEach(([system, value]) => { if (area.systems?.[system] && value) { area.systems[system] = { ...area.systems[system], ...value }; changed = true; } });
         });
+        areaOutboxApply();
         if (changed && typeof renderSpecialAreas === 'function') { renderSpecialAreas(); if (typeof updateMetrics === 'function') updateMetrics(); if (typeof updateCharts === 'function') updateCharts(); }
-      } catch (error) { console.warn('Special area progress unavailable.', error); }
+        flushAreaOutbox();
+      } catch (error) { console.warn('Special area progress unavailable.', error); areaOutboxApply(); if (typeof renderSpecialAreas === 'function') renderSpecialAreas(); }
     }
-    async function saveAreaSystems(area) {
-      if (!sbClient || !PROJECT_ID) throw new Error('not connected');
+    const areaSystemsPayload = area => {
       const systems = {};
       Object.entries(area.systems || {}).forEach(([system, value]) => { if ((value?.events || []).length || Number(value?.photos) > 0) systems[system] = { progress: value.progress || 0, status: value.status || 'Not Started', photos: value.photos || 0, events: value.events || [] }; });
-      const { error } = await sbClient.from('quantity_area_states').upsert({ project_id: PROJECT_ID, area_key: areaSystemsKey(area), payload: { systems }, updated_at: new Date().toISOString() }, { onConflict: 'project_id,area_key' });
+      return systems;
+    };
+    async function saveAreaSystems(area) {
+      if (!sbClient || !PROJECT_ID) throw new Error('not connected');
+      const { error } = await sbClient.from('quantity_area_states').upsert({ project_id: PROJECT_ID, area_key: areaSystemsKey(area), payload: { systems: areaSystemsPayload(area) }, updated_at: new Date().toISOString() }, { onConflict: 'project_id,area_key' });
       if (error) throw error;
     }
+    // Hallways offline: the latest state of the area waits on this device and is saved when the connection is back.
+    const AREA_OUTBOX_KEY = 'identus_area_outbox_v1';
+    const areaOutboxLoad = () => { try { return JSON.parse(localStorage.getItem(AREA_OUTBOX_KEY) || '[]') || []; } catch (_) { return []; } };
+    const areaOutboxSave = list => { try { localStorage.setItem(AREA_OUTBOX_KEY, JSON.stringify(list)); } catch (_) {} };
+    function areaOutboxApply() {
+      areaOutboxLoad().filter(entry => entry.project === PROJECT_ID).forEach(entry => {
+        const area = specialAreaData.find(a => areaSystemsKey(a) === entry.key); if (!area) return;
+        Object.entries(entry.systems || {}).forEach(([system, value]) => { if (area.systems?.[system] && value) area.systems[system] = { ...area.systems[system], ...value }; });
+      });
+    }
+    async function saveAreaSystemsOrQueue(area) {
+      try { await saveAreaSystems(area); return { queued: false }; }
+      catch (e) {
+        if (navigator.onLine && !/fetch|network|load failed|timeout/i.test(String(e?.message || ''))) throw e;
+        const key = areaSystemsKey(area);
+        const list = areaOutboxLoad().filter(entry => !(entry.project === PROJECT_ID && entry.key === key));
+        list.push({ project: PROJECT_ID, key, systems: areaSystemsPayload(area) }); areaOutboxSave(list);
+        if (typeof toast === 'function') toast('📴 Saved on this device — will sync when you reconnect');
+        return { queued: true };
+      }
+    }
+    let areaOutboxFlushing = false;
+    async function flushAreaOutbox() {
+      if (areaOutboxFlushing || !navigator.onLine || !sbClient || !PROJECT_ID) return;
+      const list = areaOutboxLoad(); if (!list.some(entry => entry.project === PROJECT_ID)) return;
+      areaOutboxFlushing = true; let done = 0;
+      try {
+        for (const entry of list.filter(x => x.project === PROJECT_ID)) {
+          try {
+            const { error } = await sbClient.from('quantity_area_states').upsert({ project_id: PROJECT_ID, area_key: entry.key, payload: { systems: entry.systems || {} }, updated_at: new Date().toISOString() }, { onConflict: 'project_id,area_key' });
+            if (error) throw error;
+            areaOutboxSave(areaOutboxLoad().filter(x => !(x.project === entry.project && x.key === entry.key))); done++;
+          } catch (_) { break; }
+        }
+      } finally { areaOutboxFlushing = false; }
+      if (done && typeof toast === 'function') toast(`✅ ${done} Hallway change(s) synced`);
+    }
+    window.addEventListener('online', () => setTimeout(flushAreaOutbox, 1500));
+    setInterval(() => { if (navigator.onLine) flushAreaOutbox(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) flushAreaOutbox(); });
 
     function rebuildRemoteSpecialAreas(residentialConfigs) {
       const normalized = (residentialConfigs || []).filter(cfg => cfg && cfg.name);
@@ -6748,6 +6794,34 @@ Object.assign(APP_TRANSLATIONS.en, {
       specialAreas: new Set()
     };
 
+    // Punch List offline: new items created without signal wait on this device (photos are already in the photo queue)
+    // and are saved when the connection is back, also after closing and reopening the app.
+    const PUNCH_OUTBOX_KEY = 'identus_punch_outbox_v1';
+    const punchIsLocalItem = e => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(e?.id || '')) && e?.source !== 'inspection' && !String(e?.id || '').startsWith('inspection-') && !e?.inspectionId;
+    function punchOutboxPersist() {
+      try {
+        const all = JSON.parse(localStorage.getItem(PUNCH_OUTBOX_KEY) || '{}') || {};
+        const mine = (punchlist || []).filter(punchIsLocalItem).map(e => ({ ...e, photos: (e.photos || []).filter(ph => !String(ph).startsWith('data:')) }));
+        if (mine.length) all[PROJECT_ID] = mine; else delete all[PROJECT_ID];
+        localStorage.setItem(PUNCH_OUTBOX_KEY, JSON.stringify(all));
+      } catch (_) {}
+    }
+    function punchOutboxRestore() {
+      try {
+        const mine = (JSON.parse(localStorage.getItem(PUNCH_OUTBOX_KEY) || '{}') || {})[PROJECT_ID] || [];
+        const ids = new Set((punchlist || []).map(e => String(e.id)));
+        mine.forEach(e => { if (!ids.has(String(e.id))) punchlist.push(e); });
+        if (mine.length) setTimeout(punchOutboxFlush, 2000);
+      } catch (_) {}
+    }
+    let punchOutboxFlushing = false;
+    async function punchOutboxFlush() {
+      if (punchOutboxFlushing || !navigator.onLine || !sbClient || LOCAL_PROJECT_MODE || !(punchlist || []).some(punchIsLocalItem)) return;
+      punchOutboxFlushing = true;
+      try { await savePunchlist(); if (typeof renderPunchlist === 'function') renderPunchlist(); } catch (_) {} finally { punchOutboxFlushing = false; }
+    }
+    window.addEventListener('online', () => setTimeout(punchOutboxFlush, 1500));
+    setInterval(punchOutboxFlush, 60000);
     async function savePunchlist() {
       if (LOCAL_PROJECT_MODE || window.location.protocol === 'file:') {
         try { localStorage.setItem('local_punchlist', JSON.stringify(punchlist || [])); } catch (e) { console.warn('Local punch list save failed', e); }
@@ -6852,8 +6926,15 @@ Object.assign(APP_TRANSLATIONS.en, {
         // caused duplicate list/chart work after every save.
         if (typeof toast === 'function') toast('✅ Punch List saved to Supabase');
         console.log('✅ Punchlist saved');
+        punchOutboxPersist();
       } catch (err) {
         console.warn('❌ Could not save to Supabase:', err);
+        // No signal: new items stay on this device and are saved when the connection is back.
+        if (!navigator.onLine || /fetch|network|load failed|timeout/i.test(String(err?.message || ''))) {
+          punchOutboxPersist();
+          if (typeof toast === 'function') toast('📴 Punch List saved on this device — will sync when you reconnect');
+          return;
+        }
         if (typeof toast === 'function') toast(`❌ Punch List could not be saved: ${err.message || 'connection error'}`);
         throw err;
       }
@@ -7014,6 +7095,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           pageItems.forEach(item => { if (!existingIds.has(String(item.id))) punchlist.push(item); });
           const snapshot = event => JSON.stringify({ id: event.id || null, description: event.description || '', building: event.building || '', location: event.location || '', priority: event.priority || '', status: event.status || '', assignee: event.assignee || '', comment: event.comment || '', photos: event.photos || [], history: event.history || [], reviewedAt: event.reviewedAt || null, closedAt: event.closedAt || null, closedBy: event.closedBy || null, resolution: event.resolution || null, source: event.source || 'manual', inspectionId: event.inspectionId || null });
           punchSyncSnapshots = new Map(punchlist.map(event => [String(event.id), snapshot(event)]));
+          if (!append) punchOutboxRestore();
           console.log('✅ Loaded', pageItems.length, 'Punch List items from Supabase page', Math.ceil(punchRemoteOffset / PUNCH_PAGE_SIZE));
           return;
         }
@@ -11485,7 +11567,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
 
     async function syncUnitSystem(u, system) {
       try {
-        if (u.isSpecialArea) { await saveAreaSystems(u); return; } // hallways etc.: deleted photos / undone events
+        if (u.isSpecialArea) { await saveAreaSystemsOrQueue(u); return; } // hallways etc.: deleted photos / undone events
         if (!u.id || !sbClient || window.location.protocol === 'file:' || LOCAL_PROJECT_MODE) return;
         const sd = u.systems[system];
         await syncUnitSystemSafe(u, system);
@@ -11806,7 +11888,9 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
           img.onload = () => {
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
-            const MAX = 1600; // longest side in px
+            // Slow or data-saver connection: smaller photos upload about twice as fast.
+            const slowLink = !!(navigator.connection && (navigator.connection.saveData || /(^|-)2g$|^3g$/.test(navigator.connection.effectiveType || '')));
+            const MAX = slowLink ? 1280 : 1600; // longest side in px
             const scale = Math.min(1, MAX / Math.max(img.width, img.height));
             canvas.width = Math.round(img.width * scale);
             canvas.height = Math.round(img.height * scale);
@@ -11827,7 +11911,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
               ctx.fillText(stampText, 4 + padding, boxBottom - boxHeight / 2);
               drawPhotoLocation(ctx, canvas);
             }
-            const compressed = canvas.toDataURL('image/jpeg', quality);
+            const compressed = canvas.toDataURL('image/jpeg', slowLink ? Math.min(quality, 0.55) : quality);
             resolve(compressed);
           };
           img.onerror = () => reject(new Error('Failed to load image'));
@@ -11870,11 +11954,19 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
     }
     async function allowRemoteAction(action, limit = 60) {
       if (LOCAL_PROJECT_MODE || window.location.protocol === 'file:' || !sbClient) return true;
+      // No connection: the change is saved on this device and synced later, so the
+      // security check is skipped now (the server still checks when it syncs).
+      if (!navigator.onLine) return true;
       try {
-        const { data, error } = await sbClient.functions.invoke('rate-limit-check', {
-          body: { action, limit, windowSeconds: 60 }
-        });
+        const call = sbClient.functions.invoke('rate-limit-check', { body: { action, limit, windowSeconds: 60 } });
+        const timedOut = Symbol('timeout');
+        const result = await Promise.race([call, new Promise(resolve => setTimeout(() => resolve(timedOut), 6000))]);
+        // Weak signal: do not block saving on the check.
+        if (result === timedOut) { console.warn('Rate-limit check timed out; continuing'); return true; }
+        const { data, error } = result;
         if (error) {
+          // A network failure is not a refusal: keep the work and let the queue sync it.
+          if (/fetch|network|load failed|timeout|failed to send/i.test(String(error.name || '') + ' ' + String(error.message || ''))) return true;
           console.warn('Rate-limit Edge Function unavailable:', error.message);
           toast('Security check unavailable. Please try again.');
           return false;
@@ -11885,6 +11977,7 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
         }
         return true;
       } catch (error) {
+        if (!navigator.onLine || /fetch|network|load failed|timeout/i.test(String(error?.message || ''))) return true;
         console.warn('Rate-limit Edge Function failed:', error.message);
         if (typeof toast === 'function') toast('Security check unavailable. Please try again.');
         return false;
@@ -11901,6 +11994,15 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
     }
     async function uploadToStorage(dataUrl, path, contentType) {
       if (!sbClient || window.location.protocol === 'file:' || LOCAL_PROJECT_MODE) return dataUrl;
+      // Photos go to the on-device queue and upload in the background (retries,
+      // offline, slow signal). The final Storage URL is returned right away.
+      if (window.photoQueue && String(dataUrl).startsWith('data:image') && /\.jpe?g$/i.test(path)) {
+        try {
+          const blob = await (await fetch(dataUrl)).blob();
+          const thumb = await makeThumbnail(dataUrl);
+          if (await window.photoQueue.enqueue(path, blob, thumb)) return sbClient.storage.from(STORAGE_BUCKET).getPublicUrl(path).data.publicUrl;
+        } catch (e) { console.warn('Photo queue skipped:', e); }
+      }
       // Offline: keep the photo on the device; the offline queue uploads it later.
       if (!navigator.onLine && String(dataUrl).startsWith('data:')) { window.__photoUploadDeferred = true; return dataUrl; }
       try {
@@ -11934,14 +12036,19 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
           if (!p.startsWith('photos/')) return;
           paths.push(p); if (/\.jpe?g$/i.test(p)) paths.push(p.replace(/\.jpe?g$/i, '_t.jpg'));
         });
+        if (window.photoQueue && paths.length) await window.photoQueue.cancel(paths);
         if (paths.length) await sbClient.storage.from(STORAGE_BUCKET).remove(paths);
       } catch (e) { console.warn('Photo cleanup skipped:', e); }
     };
     async function readAndCompressPhotos(files, quality = 0.6, userName = '') {
       const photoStamp = photoStampText(userName);
-      const base64s = await Promise.all(files.map(f => compressImage(f, quality, photoStamp)));
-      const stamp = Date.now();
-      return Promise.all(base64s.map((b, i) => uploadToStorage(b, `photos/${PROJECT_ID}/${stamp}_${i}_${Math.random().toString(36).slice(2, 7)}.jpg`, 'image/jpeg')));
+      // One photo at a time: many full-size pictures decoded at once freeze the iPad.
+      const stamp = Date.now(); const urls = [];
+      for (let i = 0; i < files.length; i++) {
+        const b = await compressImage(files[i], quality, photoStamp);
+        urls.push(await uploadToStorage(b, `photos/${PROJECT_ID}/${stamp}_${i}_${Math.random().toString(36).slice(2, 7)}.jpg`, 'image/jpeg'));
+      }
+      return urls;
     }
 
     // ===== Who made the change =====
@@ -12060,10 +12167,9 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       };
       let savedOnDevice = false;
       if (areaTarget) {
-        // Hallways and other special areas: save in quantity_area_states (no unit row, no offline queue).
+        // Hallways and other special areas: save in quantity_area_states (no unit row); offline it waits on this device.
         try {
-          if (window.__photoUploadDeferred) throw new Error('the photos could not be uploaded (no signal). Try again when the connection is back');
-          await saveAreaSystems(areaTarget);
+          await saveAreaSystemsOrQueue(areaTarget);
         } catch (e) {
           console.error('⚠️ special area save failed:', e);
           restoreEventState();
