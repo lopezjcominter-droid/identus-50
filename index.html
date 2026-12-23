@@ -30,6 +30,10 @@
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"></script>
   <script src="js/inapp-reports.js"></script>
   <script src="js/signed-urls.js"></script>
+  <script src="js/app-update.js"></script>
+  <script src="js/error-log.js"></script>
+  <script src="js/system-health.js"></script>
+  <script src="js/notify-client.js"></script>
   <script>
     // Monitor Supabase library loading
     window.addEventListener('load', () => {
@@ -6832,7 +6836,7 @@ Object.assign(APP_TRANSLATIONS.en, {
             // history/description fields) a second time.
             const { data: insData, error: insErr } = await sbClient.from('punch_list').insert(punchPayload).select('id').single();
             if (insErr) throw insErr;
-            if (insData?.id) event.id = insData.id;
+            if (insData?.id) { event.id = insData.id; if (event.source !== 'inspection' && typeof window.notifyEvent === 'function') window.notifyEvent('punch_new', insData.id); }
           }
         };
         const punchSnapshot = event => JSON.stringify({
