@@ -113,6 +113,7 @@
     if (!u || !type) { note('Choose the unit from the list and the problem type'); return; }
     if (!picked.length && !keptPhotos.length) { note('Add at least one photo'); return; }
     const btn = document.getElementById('fiSaveBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    let pendingUrls = null;
     try {
       let uploaded = null;
       if (navigator.onLine && picked.length) {
@@ -133,6 +134,7 @@
       }
       if (signalDropped) throw new Error('the signal dropped while uploading photos; try again');
       const urls = uploaded || (picked.length ? await readAndCompressPhotos(picked, 0.7, userName()) : []);
+      pendingUrls = urls;
       const fields = { unit_id: u.id && /^[0-9a-f-]{36}$/i.test(u.id) ? u.id : null, apt: u.apt, building: u.building, floor: u.floor, issue_type: type, description: document.getElementById('fiDesc')?.value.trim() || null, photos: [...keptPhotos, ...urls] };
       if (editing) {
         const { data, error } = await client().from('field_issues').update(fields).eq('id', editing).select().single();
@@ -147,7 +149,19 @@
       }
       picked = []; keptPhotos = []; editing = null;
       rerender();
-    } catch (error) { note(`❌ Could not save: ${error.message || 'connection error'}`); }
+    } catch (error) {
+      // The signal dropped after the photos were saved on the device: keep the issue on the device too.
+      if (!editing && pendingUrls && (!navigator.onLine || /fetch|network|load failed|timeout/i.test(String(error && error.message || '')))) {
+        try {
+          const fields = { unit_id: u.id && /^[0-9a-f-]{36}$/i.test(u.id) ? u.id : null, apt: u.apt, building: u.building, floor: u.floor, issue_type: type, description: document.getElementById('fiDesc')?.value.trim() || null };
+          const item = { id: 'pending-' + Date.now(), project_id: pid(), fields, photos: pendingUrls, created_by_name: userName(), created_at: new Date().toISOString() };
+          await qOp(st => st.put(item));
+          issues.unshift({ ...fields, id: item.id, photos: pendingUrls, status: 'open', created_by_name: item.created_by_name, created_at: item.created_at, _pending: true });
+          note('📴 Saved on this device — it will upload when the signal returns');
+          picked = []; keptPhotos = []; rerender();
+        } catch (_) { note(`❌ Could not save: ${error.message || 'connection error'}`); }
+      } else note(`❌ Could not save: ${error.message || 'connection error'}`);
+    }
     finally { if (btn) { btn.disabled = false; btn.textContent = editing ? 'Save changes' : 'Save issue'; } }
   };
 

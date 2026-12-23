@@ -606,34 +606,39 @@ async function inspPersistRemoteRecord(record) {
     submitted_at: record.date,
     updated_at: new Date().toISOString()
   };
-  const { data: saved, error } = await sbClient.from('inspection_records').insert(payload).select('id').single();
-  if (error) throw error;
-  record.id = saved.id;
-  // Inspection photos are large and must not be persisted as base64 in
-  // Postgres. Upload data URLs to Storage first, then save only URLs in the
-  // checklist rows. Existing records remain readable and are migrated lazily
-  // when they are opened.
-  const itemPayload = [];
-  for (const item of (record.items || [])) {
-    const photos = [];
-    for (let photoIndex = 0; photoIndex < (Array.isArray(item.photos) ? item.photos.length : 0); photoIndex++) {
-      const photo = item.photos[photoIndex];
-      if (typeof photo === 'string' && photo.startsWith('data:')) {
-        const path = `inspection-photos/${PROJECT_ID}/${saved.id}/item_${item.idx}_${photoIndex}_${Math.random().toString(36).slice(2, 8)}.jpg`;
-        photos.push(await uploadToStorage(photo, path, 'image/jpeg'));
-      } else if (photo) {
-        photos.push(photo);
+  // Photos first: they are saved on the device and uploaded in the background, so
+  // the record below only holds their final URLs (and can wait offline).
+  if (!record._photosReady) {
+    for (const item of (record.items || [])) {
+      const converted = [];
+      for (let photoIndex = 0; photoIndex < (Array.isArray(item.photos) ? item.photos.length : 0); photoIndex++) {
+        const photo = item.photos[photoIndex];
+        if (typeof photo === 'string' && photo.startsWith('data:')) {
+          const path = `inspection-photos/${PROJECT_ID}/${record._pathId || (record._pathId = Date.now())}/item_${item.idx}_${photoIndex}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+          converted.push(await uploadToStorage(photo, path, 'image/jpeg'));
+        } else if (photo) {
+          converted.push(photo);
+        }
       }
+      item.photos = converted;
     }
-    itemPayload.push({
-      inspection_record_id: saved.id,
-      item_index: item.idx,
-      description: item.description,
-      status: item.status ? String(item.status).toLowerCase() : null,
-      comment: item.comment || '',
-      photo_urls: photos
-    });
+    record._photosReady = true;
   }
+  // A retry after a dropped connection continues with the record that was already created.
+  if (!record._remoteId) {
+    const { data: saved, error } = await sbClient.from('inspection_records').insert(payload).select('id').single();
+    if (error) throw error;
+    record._remoteId = saved.id;
+  }
+  record.id = record._remoteId;
+  const itemPayload = (record.items || []).map(item => ({
+    inspection_record_id: record._remoteId,
+    item_index: item.idx,
+    description: item.description,
+    status: item.status ? String(item.status).toLowerCase() : null,
+    comment: item.comment || '',
+    photo_urls: (Array.isArray(item.photos) ? item.photos : []).filter(Boolean)
+  }));
   if (itemPayload.length) {
     const { error: itemError } = await sbClient.from('inspection_record_items').insert(itemPayload);
     if (itemError) throw itemError;
@@ -794,6 +799,35 @@ function inspNormalizeNavButtonsLegacy() {
     normalizeGlobal();
   }
 }
+// Inspections finished without signal: kept on this device and saved when the connection is back.
+const INSP_OUTBOX_KEY = 'identus_insp_outbox_v1';
+function inspOutboxLoad() { try { return (JSON.parse(localStorage.getItem(INSP_OUTBOX_KEY) || '{}') || {})[PROJECT_ID] || []; } catch (_) { return []; } }
+function inspOutboxStore(list) { try { const all = JSON.parse(localStorage.getItem(INSP_OUTBOX_KEY) || '{}') || {}; if (list.length) all[PROJECT_ID] = list; else delete all[PROJECT_ID]; localStorage.setItem(INSP_OUTBOX_KEY, JSON.stringify(all)); } catch (_) {} }
+function inspOutboxAdd(record) { const list = inspOutboxLoad().filter(r => String(r.id) !== String(record.id)); list.push(record); inspOutboxStore(list); }
+let inspOutboxFlushing = false;
+async function inspOutboxFlush() {
+  if (inspOutboxFlushing || !navigator.onLine || LOCAL_PROJECT_MODE || !sbClient) return;
+  const list = inspOutboxLoad(); if (!list.length) return;
+  inspOutboxFlushing = true; let done = 0;
+  try {
+    for (const rec of list) {
+      const origId = String(rec.id);
+      try {
+        await inspPersistRemoteRecord(rec);
+        inspOutboxStore(inspOutboxLoad().filter(r => String(r.id) !== origId)); done++;
+      } catch (e) {
+        // keep progress made so far (photos converted, record created) for the next attempt
+        inspOutboxStore(inspOutboxLoad().map(r => String(r.id) === origId ? { ...rec, id: r.id } : r));
+        break;
+      }
+    }
+  } finally { inspOutboxFlushing = false; }
+  if (done) inspShowToast(`✅ ${done} offline inspection(s) synced`, 'success');
+}
+window.addEventListener('online', () => setTimeout(inspOutboxFlush, 1500));
+setInterval(inspOutboxFlush, 60000);
+setTimeout(inspOutboxFlush, 8000);
+
 async function inspSaveInspections(arr) {
   if (!LOCAL_PROJECT_MODE && window.location.protocol !== 'file:') {
     inspRemoteRecords = Array.isArray(arr) ? arr : [];
@@ -2382,11 +2416,18 @@ async function inspSubmitInspection() {
     await inspSaveInspections(inspections);
   } catch (error) {
     console.error('Remote inspection save failed:', error);
-    // Keep the checklist (draft) so the inspector can press Submit again,
-    // and drop the unsaved copy so a retry does not create a duplicate.
-    const idx = inspections.indexOf(record); if (idx >= 0) inspections.splice(idx, 1);
-    inspShowToast(`Could not save — retry. Your answers are kept. (${error.message || 'connection error'})`, 'error');
-    return;
+    // No signal: the finished inspection waits on this device (its photos are already in the
+    // photo queue) and is saved when the connection is back.
+    if (record._photosReady && (!navigator.onLine || /fetch|network|load failed|timeout/i.test(String(error && error.message || '')))) {
+      inspOutboxAdd(record);
+      inspShowToast('📴 Inspection saved on this device — it will sync when you reconnect', 'success');
+    } else {
+      // Keep the checklist (draft) so the inspector can press Submit again,
+      // and drop the unsaved copy so a retry does not create a duplicate.
+      const idx = inspections.indexOf(record); if (idx >= 0) inspections.splice(idx, 1);
+      inspShowToast(`Could not save — retry. Your answers are kept. (${error.message || 'connection error'})`, 'error');
+      return;
+    }
   }
   if (typeof addLocalAudit === 'function') addLocalAudit(previous ? 'Reinspection submitted' : 'Inspection submitted', { unit: record.apt, type: record.type, failures: failItems.length, revision: record.revision });
   inspClearDraft();
