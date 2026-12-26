@@ -106,16 +106,25 @@ export async function inspectionsReport(ctx) {
 }
 
 // ---------------- Quantity ----------------
-// Groups checklist items into a few categories for the report, by keywords in the description (first match wins; anything else is "Other"),
-// so it works for any project or model without per-item configuration.
-const QUANTITY_CATEGORIES = {
-  'Rough-In': [['Circuits and wiring', /^\s*CKT\b|HOME ?RUN|CIRCUIT|\bWIRE\b/i], ['Site lighting', /SITE LIGHT|SIGN LIGHT|BOLLARD|\bPOLE\b/i], ['Panels and load centers', /LOAD ?CENTER|PANEL|\bMLO\b|BREAKER|DISCONNECT/i], ['Devices and cover plates', /PLATE|COVER|RECEPTACLE|SWITCH|\bDEVICE/i], ['Boxes', /\bBOX|JUNCTION|PANCAKE|\bJ-?BOX/i]],
-  'Trim-Out': [['Cover plates', /PLATE|COVER/i], ['Receptacles', /RECEPT|OUTLET/i], ['Switches and sensors', /SWITCH|DIMMER|SENSOR/i], ['Detectors and alarms', /DETECTOR|SMOKE|STROBE|HORN|\bCO\b|CARBON/i], ['Exit and emergency', /\bEXIT\b|EMERGENCY/i], ['Fans', /\bFAN\b|EXHAUST/i], ['Light fixtures', /FIXTURE|LIGHT|SCONCE|CHANDELIER|PENDANT|WRAP|DISK|\bTYPE\s+T|^\s*(CB|CB1|DEC|CS|CU|CUE)\b/i]],
-  'Lighting': [['Exit and emergency', /\bEXIT\b|EMERGENCY/i], ['Recessed lights', /RECESSED|OCTG|\bDISK\b|\bCAN\b/i], ['Wrap lights', /WRAP|2\s?X\s?4/i], ['Ceiling and pendant lights', /PANCAKE|CHANDELIER|PENDANT|SEMI-?FLUSH|\bFAN\b/i], ['Wall lights', /WALL|SCONCE/i]],
-  'Fire Alarm': [['Devices', /STROBE|HORN|DETECTOR|SMOKE|PULL|SPEAKER|CHIME|ANNUNCIATOR|\bFACP\b|MODULE/i], ['Boxes and covers', /\bBOX|JUNCTION|RING|COVER/i]],
-  'Data': [['Outlets and plates', /PLATE|JACK|OUTLET|PORT|FACEPLATE|\bCAT\s?\d|COAX/i], ['Boxes and covers', /\bBOX|RING|JUNCTION|COVER/i]]
-};
-const quantityCategory = (system, desc) => { const hit = (QUANTITY_CATEGORIES[system] || []).find(([, re]) => re.test(String(desc))); return hit ? hit[0] : 'Other'; };
+// Project-wide categories: checklist items from every system are grouped by keywords in the description (first match wins,
+// anything else is "Other"), so e.g. cover plates from Rough-In and Trim-Out add up. Items of the Lighting system are light boxes.
+const QUANTITY_CATEGORIES = [
+  ['Boxes', /\bBOX|JUNCTION|PANCAKE|\bRING\b/i, true],
+  ['Cover plates', /PLATE|COVER/i],
+  ['Receptacles', /RECEPT|OUTLET/i],
+  ['Switches and sensors', /SWITCH|DIMMER|SENSOR/i],
+  ['Light fixtures', /FIXTURE|LIGHT|SCONCE|CHANDELIER|PENDANT|WRAP|DISK|\bTYPE\s+T|^\s*(CB|CB1|DEC|CS|CU|CUE)\b/i],
+  ['Exit and emergency', /\bEXIT\b|EMERGENCY/i],
+  ['Fans', /\bFAN\b|EXHAUST/i],
+  ['Detectors and alarms', /DETECTOR|SMOKE|STROBE|HORN|\bCO\b|CARBON|PULL STATION|SPEAKER|CHIME/i],
+  ['Panels and load centers', /LOAD ?CENTER|PANEL|\bMLO\b|BREAKER|DISCONNECT/i],
+  ['Circuits and wiring', /^\s*CKT\b|HOME ?RUN|CIRCUIT|\bWIRE\b/i],
+  ['Site lighting', /SITE LIGHT|SIGN LIGHT|BOLLARD|\bPOLE\b/i]
+];
+// Order matters: specific items first (circuits, site lighting, panels), then plates, boxes, devices, fixtures.
+const QUANTITY_RULES = ['Circuits and wiring', 'Site lighting', 'Panels and load centers', 'Cover plates', 'Boxes', 'Receptacles', 'Switches and sensors', 'Detectors and alarms', 'Exit and emergency', 'Fans', 'Light fixtures'].map(n => QUANTITY_CATEGORIES.find(c => c[0] === n));
+const QUANTITY_CATEGORY_ORDER = ['Boxes', 'Cover plates', 'Receptacles', 'Switches and sensors', 'Light fixtures', 'Exit and emergency', 'Fans', 'Detectors and alarms', 'Panels and load centers', 'Circuits and wiring', 'Site lighting', 'Other'];
+const quantityCategory = (system, desc) => { if (system === 'Lighting') return 'Light fixtures'; const hit = QUANTITY_RULES.find(([, re]) => re.test(String(desc))); return hit ? hit[0] : 'Other'; };
 
 export async function quantityReport(ctx) {
   // Units get their takeoff from the model (quantity_templates) assigned to them (unit_type); a unit's own row only
@@ -159,17 +168,11 @@ export async function quantityReport(ctx) {
   d.kpis([[`${pct(totalInst, totalTake)}%`, 'Installed vs takeoff', C.BLUE], [totalInst, 'Items installed', C.GREEN], [Math.max(0, totalTake - totalInst), 'Items remaining', C.DARK], [photos.length, 'Progress photos this week', C.DARK]]);
   const sysNames = [...sys.keys()].sort((a, b) => (QUANTITY_SYSTEMS.indexOf(a) + 1 || 99) - (QUANTITY_SYSTEMS.indexOf(b) + 1 || 99));
   d.section('Installed vs takeoff by system');
-  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else { d.note('Each percentage is installed items vs the takeoff of that same system or category.'); d.bars(sysNames.map(n => { const s = sys.get(n); return [label(n), s.inst, s.take]; })); }
-  for (const n of sysNames) {
-    const cats = new Map();
-    for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const r = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); r.take += v.take; r.inst += v.inst; }
-    const order = (QUANTITY_CATEGORIES[n] || []).map(x => x[0]).concat('Other');
-    const rows = order.filter(c => cats.has(c)).map(c => [c, cats.get(c)]);
-    const tot = rows.reduce((a, [, v]) => ({ take: a.take + v.take, inst: a.inst + v.inst }), { take: 0, inst: 0 });
-    d.need(rows.length * 18 + 80); // keep a system's bars together on one page
-    d.section(`${label(n)} · progress by category`);
-    d.bars(rows.map(([c, v]) => [c, v.inst, v.take]), [tot.inst, tot.take]);
-  }
+  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else { d.note('Each percentage is installed items vs the takeoff of that same system or category.'); d.bars(sysNames.map(n => { const s = sys.get(n); return [`${label(n)} (${s.units.size} unit${s.units.size === 1 ? '' : 's'})`, s.inst, s.take]; })); }
+  const cats = new Map();
+  for (const n of sysNames) for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const x = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); x.take += v.take; x.inst += v.inst; }
+  const catRows = QUANTITY_CATEGORY_ORDER.filter(c => cats.has(c)).map(c => [c, cats.get(c).inst, cats.get(c).take]);
+  if (catRows.length) { d.need(catRows.length * 18 + 80); d.section('Progress by category (all systems together)'); d.bars(catRows, [totalInst, totalTake]); }
   if (photos.length) { d.newPage(); d.section('Progress photos this week'); await d.photos(photos.map(p => ({ img: p.img, cap1: `Unit ${p.unit} · ${label(p.system)}`, cap2: `${fmtDate(p.t, ctx.tz)}${p.by ? ' · ' + p.by : ''}` }))); }
   const bytes = await d.finish();
   return { key: 'quantity', filename: fname(ctx.name, 'Quantity', ctx.now), bytes, vars: { qty_pct: pct(totalInst, totalTake), qty_installed: totalInst, qty_remaining: Math.max(0, totalTake - totalInst) },
