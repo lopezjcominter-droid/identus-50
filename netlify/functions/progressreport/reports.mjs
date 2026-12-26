@@ -106,6 +106,17 @@ export async function inspectionsReport(ctx) {
 }
 
 // ---------------- Quantity ----------------
+// Groups checklist items into a few categories for the report, by keywords in the description (first match wins; anything else is "Other"),
+// so it works for any project or model without per-item configuration.
+const QUANTITY_CATEGORIES = {
+  'Rough-In': [['Circuits and wiring', /^\s*CKT\b|HOME ?RUN|CIRCUIT|\bWIRE\b/i], ['Site lighting', /SITE LIGHT|SIGN LIGHT|BOLLARD|\bPOLE\b/i], ['Panels and load centers', /LOAD ?CENTER|PANEL|\bMLO\b|BREAKER|DISCONNECT/i], ['Devices and cover plates', /PLATE|COVER|RECEPTACLE|SWITCH|\bDEVICE/i], ['Boxes', /\bBOX|JUNCTION|PANCAKE|\bJ-?BOX/i]],
+  'Trim-Out': [['Cover plates', /PLATE|COVER/i], ['Detectors', /DETECTOR|SMOKE|\bCO\b|CARBON/i], ['Receptacles', /RECEPTACLE|OUTLET/i], ['Switches', /SWITCH|DIMMER/i], ['Fixtures', /FIXTURE|\bTYPE\s+T|LIGHT|FAN|SCONCE/i]],
+  'Lighting': [['Exit and emergency', /\bEXIT\b|EMERGENCY/i], ['Sensors and controls', /SENSOR|DIMMER|CONTROL|OCCUPANCY|SWITCH/i], ['Fans', /\bFAN\b|EXHAUST/i], ['Fixtures', /FIXTURE|LIGHT|SCONCE|CHANDELIER|PENDANT|\bTYPE\s+T|^\s*(CB|DEC|CS|CU|CUE)\b|WRAP|DISK/i]],
+  'Fire Alarm': [['Devices', /STROBE|HORN|DETECTOR|SMOKE|PULL|SPEAKER|CHIME|ANNUNCIATOR|\bFACP\b|MODULE/i], ['Boxes', /\bBOX|JUNCTION|RING/i]],
+  'Data': [['Outlets and plates', /PLATE|JACK|OUTLET|PORT|FACEPLATE|\bCAT\s?\d|DATA|COAX|TV/i], ['Boxes', /\bBOX|RING|JUNCTION/i]]
+};
+const quantityCategory = (system, desc) => { const hit = (QUANTITY_CATEGORIES[system] || []).find(([, re]) => re.test(String(desc))); return hit ? hit[0] : 'Other'; };
+
 export async function quantityReport(ctx) {
   // Units get their takeoff from the model (quantity_templates) assigned to them (unit_type); a unit's own row only
   // overrides it when it holds a custom checklist, and a unit nobody has opened yet has no row for that system.
@@ -150,9 +161,14 @@ export async function quantityReport(ctx) {
   d.section('Installed vs takeoff by system');
   if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.table([{ h: 'System', w: 4 }, { h: 'Takeoff', w: 1.2 }, { h: 'Installed', w: 1.2 }, { h: 'Remaining', w: 1.2 }, { h: '%', w: 1 }], sysNames.map(n => { const s = sys.get(n); return [label(n), String(s.take), String(s.inst), String(s.take - s.inst), `${pct(s.inst, s.take)}%`]; }));
   for (const n of sysNames) {
-    const items = [...sys.get(n).items.entries()].sort((a, b) => b[1].take - a[1].take);
-    d.section(`${label(n)} · by item`);
-    d.table([{ h: 'Item', w: 5 }, { h: 'Takeoff', w: 1.1 }, { h: 'Installed', w: 1.1 }, { h: 'Remaining', w: 1.1 }, { h: '%', w: 0.9 }], items.map(([k, v]) => [k, String(v.take), String(v.inst), String(v.take - v.inst), `${pct(v.inst, v.take)}%`]));
+    const cats = new Map();
+    for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const r = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); r.take += v.take; r.inst += v.inst; }
+    const order = (QUANTITY_CATEGORIES[n] || []).map(x => x[0]).concat('Other');
+    const rows = order.filter(c => cats.has(c)).map(c => [c, cats.get(c)]);
+    const tot = rows.reduce((a, [, v]) => ({ take: a.take + v.take, inst: a.inst + v.inst }), { take: 0, inst: 0 });
+    d.section(`${label(n)} · by category`);
+    d.table([{ h: 'Category', w: 5 }, { h: 'Takeoff', w: 1.1 }, { h: 'Installed', w: 1.1 }, { h: 'Remaining', w: 1.1 }, { h: '%', w: 0.9 }],
+      [...rows.map(([c, v]) => [c, String(v.take), String(v.inst), String(v.take - v.inst), `${pct(v.inst, v.take)}%`]), ['Total', String(tot.take), String(tot.inst), String(tot.take - tot.inst), `${pct(tot.inst, tot.take)}%`]]);
   }
   d.section('Units with the most items remaining');
   const rem = new Map(); perUnit.forEach(u => rem.set(u.unit, (rem.get(u.unit) || 0) + (u.take - u.inst)));
