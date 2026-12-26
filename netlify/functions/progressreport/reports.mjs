@@ -106,6 +106,26 @@ export async function inspectionsReport(ctx) {
 }
 
 // ---------------- Quantity ----------------
+// Project-wide categories: checklist items from every system are grouped by keywords in the description (first match wins,
+// anything else is "Other"), so e.g. cover plates from Rough-In and Trim-Out add up. Items of the Lighting system are light boxes.
+const QUANTITY_CATEGORIES = [
+  ['Boxes', /\bBOX|JUNCTION|PANCAKE|\bRING\b/i, true],
+  ['Cover plates', /PLATE|COVER/i],
+  ['Receptacles', /RECEPT|OUTLET/i],
+  ['Switches and sensors', /SWITCH|DIMMER|SENSOR/i],
+  ['Light fixtures', /FIXTURE|LIGHT|SCONCE|CHANDELIER|PENDANT|WRAP|DISK|\bTYPE\s+T|^\s*(CB|CB1|DEC|CS|CU|CUE)\b/i],
+  ['Exit and emergency', /\bEXIT\b|EMERGENCY/i],
+  ['Fans', /\bFAN\b|EXHAUST/i],
+  ['Detectors and alarms', /DETECTOR|SMOKE|STROBE|HORN|\bCO\b|CARBON|PULL STATION|SPEAKER|CHIME/i],
+  ['Panels and load centers', /LOAD ?CENTER|PANEL|\bMLO\b|BREAKER|DISCONNECT/i],
+  ['Circuits and wiring', /^\s*CKT\b|HOME ?RUN|CIRCUIT|\bWIRE\b/i],
+  ['Site lighting', /SITE LIGHT|SIGN LIGHT|BOLLARD|\bPOLE\b/i]
+];
+// Order matters: specific items first (circuits, site lighting, panels), then plates, boxes, devices, fixtures.
+const QUANTITY_RULES = ['Circuits and wiring', 'Site lighting', 'Panels and load centers', 'Cover plates', 'Boxes', 'Receptacles', 'Switches and sensors', 'Detectors and alarms', 'Exit and emergency', 'Fans', 'Light fixtures'].map(n => QUANTITY_CATEGORIES.find(c => c[0] === n));
+const QUANTITY_CATEGORY_ORDER = ['Boxes', 'Cover plates', 'Receptacles', 'Switches and sensors', 'Light fixtures', 'Exit and emergency', 'Fans', 'Detectors and alarms', 'Panels and load centers', 'Circuits and wiring', 'Site lighting', 'Other'];
+const quantityCategory = (system, desc) => { if (system === 'Lighting') return 'Light fixtures'; const hit = QUANTITY_RULES.find(([, re]) => re.test(String(desc))); return hit ? hit[0] : 'Other'; };
+
 export async function quantityReport(ctx) {
   // Units get their takeoff from the model (quantity_templates) assigned to them (unit_type); a unit's own row only
   // overrides it when it holds a custom checklist, and a unit nobody has opened yet has no row for that system.
@@ -131,8 +151,8 @@ export async function quantityReport(ctx) {
         const t = Number(it?.takeoff || 0); if (t <= 0) return;
         const i = Math.min(t, installedKey.get(`${unitId}|${system}|${idx}`) || 0);
         take += t; inst += i;
-        const sy = sys.get(system) || sys.set(system, { take: 0, inst: 0, items: new Map() }).get(system);
-        sy.take += t; sy.inst += i;
+        const sy = sys.get(system) || sys.set(system, { take: 0, inst: 0, items: new Map(), units: new Set() }).get(system);
+        sy.take += t; sy.inst += i; sy.units.add(unitId);
         const key = String(it.description || `Item ${idx + 1}`).trim();
         const row = sy.items.get(key) || sy.items.set(key, { take: 0, inst: 0 }).get(key); row.take += t; row.inst += i;
       });
@@ -148,16 +168,11 @@ export async function quantityReport(ctx) {
   d.kpis([[`${pct(totalInst, totalTake)}%`, 'Installed vs takeoff', C.BLUE], [totalInst, 'Items installed', C.GREEN], [Math.max(0, totalTake - totalInst), 'Items remaining', C.DARK], [photos.length, 'Progress photos this week', C.DARK]]);
   const sysNames = [...sys.keys()].sort((a, b) => (QUANTITY_SYSTEMS.indexOf(a) + 1 || 99) - (QUANTITY_SYSTEMS.indexOf(b) + 1 || 99));
   d.section('Installed vs takeoff by system');
-  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.table([{ h: 'System', w: 4 }, { h: 'Takeoff', w: 1.2 }, { h: 'Installed', w: 1.2 }, { h: 'Remaining', w: 1.2 }, { h: '%', w: 1 }], sysNames.map(n => { const s = sys.get(n); return [label(n), String(s.take), String(s.inst), String(s.take - s.inst), `${pct(s.inst, s.take)}%`]; }));
-  for (const n of sysNames) {
-    const items = [...sys.get(n).items.entries()].sort((a, b) => b[1].take - a[1].take);
-    d.section(`${label(n)} · by item`);
-    d.table([{ h: 'Item', w: 5 }, { h: 'Takeoff', w: 1.1 }, { h: 'Installed', w: 1.1 }, { h: 'Remaining', w: 1.1 }, { h: '%', w: 0.9 }], items.map(([k, v]) => [k, String(v.take), String(v.inst), String(v.take - v.inst), `${pct(v.inst, v.take)}%`]));
-  }
-  d.section('Units with the most items remaining');
-  const rem = new Map(); perUnit.forEach(u => rem.set(u.unit, (rem.get(u.unit) || 0) + (u.take - u.inst)));
-  const top = [...rem.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 25);
-  if (!top.length) d.note('Nothing remaining.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 3 }, { h: 'Items remaining', w: 1.5 }], top.map(([id, v]) => [unitCell(ctx, id, 'overview'), unitWhere(ctx, id), String(v)]));
+  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else { d.note('Each system is installed vs the total takeoff of that system across the whole project.'); d.bars(sysNames.map(n => { const s = sys.get(n); return [s.units.size <= 2 ? `${label(n)} (${[...s.units].map(u => unitLabel(ctx, u)).join(', ')} only)` : label(n), s.inst, s.take]; })); }
+  const cats = new Map();
+  for (const n of sysNames) for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const x = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); x.take += v.take; x.inst += v.inst; }
+  const catRows = QUANTITY_CATEGORY_ORDER.filter(c => cats.has(c)).map(c => [c, cats.get(c).inst, cats.get(c).take]);
+  if (catRows.length) { d.need(catRows.length * 18 + 80); d.section('Progress by category (all systems together)'); d.note('Each category is installed vs the takeoff of that category across the whole project.'); d.bars(catRows, [totalInst, totalTake]); }
   if (photos.length) { d.newPage(); d.section('Progress photos this week'); await d.photos(photos.map(p => ({ img: p.img, cap1: `Unit ${p.unit} · ${label(p.system)}`, cap2: `${fmtDate(p.t, ctx.tz)}${p.by ? ' · ' + p.by : ''}` }))); }
   const bytes = await d.finish();
   return { key: 'quantity', filename: fname(ctx.name, 'Quantity', ctx.now), bytes, vars: { qty_pct: pct(totalInst, totalTake), qty_installed: totalInst, qty_remaining: Math.max(0, totalTake - totalInst) },

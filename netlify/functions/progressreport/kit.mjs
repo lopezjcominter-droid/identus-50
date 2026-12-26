@@ -33,6 +33,23 @@ export async function createDoc({ title, project, tz, now, since }) {
   d.text = (t, x, size = 9, f = font, color = C.DARK) => d.page.drawText(safe(t), { x, y: d.y, size, font: f, color });
   d.wrap = (t, size, f, width) => { const words = safe(t).split(/\s+/); const lines = []; let line = ''; for (const w of words) { const test = line ? line + ' ' + w : w; if (f.widthOfTextAtSize(test, size) > width && line) { lines.push(line); line = w; } else line = test; } if (line) lines.push(line); return lines; };
   d.section = t => { d.need(60); d.page.drawText(safe(t), { x: M, y: d.y, size: 12, font: bold, color: C.BLUE }); d.page.drawLine({ start: { x: M, y: d.y - 4 }, end: { x: W - M, y: d.y - 4 }, thickness: 0.7, color: rgb(0.8, 0.84, 0.88) }); d.y -= 18; };
+  // Progress bars: rows = [label, value, max, rightText?]; a final bold total line is drawn when total is given as [installed, takeoff].
+  d.bars = (rows, total) => {
+    const lw = 165, rw = 105, x0 = M + lw + 6, bw = W - M - rw - x0, bh = 9;
+    const line = (lab, inst, take, strong, right) => {
+      d.need(20); const f = strong ? bold : font, p = take ? Math.round(100 * inst / take) : 0;
+      let t = safe(lab); while (t.length > 1 && f.widthOfTextAtSize(t, 8.5) > lw) t = t.slice(0, -1);
+      d.page.drawText(t, { x: M + 4, y: d.y - 8, size: 8.5, font: f, color: C.DARK });
+      d.page.drawRectangle({ x: x0, y: d.y - 9, width: bw, height: bh, color: C.HEAD });
+      if (take && inst) d.page.drawRectangle({ x: x0, y: d.y - 9, width: Math.max(1.5, bw * Math.min(1, inst / take)), height: bh, color: C.BLUE });
+      const pr = take ? 100 * inst / take : 0; const r = safe(right || (pr > 0 && pr < 0.1 ? `${pr.toFixed(2)}%` : `${pr > 0 && pr < 10 ? pr.toFixed(1) : Math.round(pr)}%`));
+      d.page.drawText(r, { x: W - M - f.widthOfTextAtSize(r, 8), y: d.y - 8, size: 8, font: f, color: C.DARK });
+      d.y -= 18;
+    };
+    rows.forEach(([l, i, t, right]) => line(l, i, t, false, right));
+    if (total) { d.page.drawLine({ start: { x: M, y: d.y + 6 }, end: { x: W - M, y: d.y + 6 }, thickness: 0.5, color: C.LINE }); line('Total', total[0], total[1], true); }
+    d.y -= 14;
+  };
   d.note = t => { d.need(18); d.page.drawText(safe(t), { x: M + 10, y: d.y, size: 10, font, color: C.GRAY }); d.y -= 16; };
   d.heading = () => { d.newPage(); d.page.drawText(safe(title), { x: M, y: d.y, size: 18, font: bold, color: C.DARK }); d.y -= 16; d.page.drawText(safe(`Project: ${project}`), { x: M, y: d.y, size: 10, font, color: C.GRAY }); d.y -= 22; };
   d.kpis = list => {
