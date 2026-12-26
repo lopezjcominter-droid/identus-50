@@ -159,7 +159,7 @@ export async function quantityReport(ctx) {
   d.kpis([[`${pct(totalInst, totalTake)}%`, 'Installed vs takeoff', C.BLUE], [totalInst, 'Items installed', C.GREEN], [Math.max(0, totalTake - totalInst), 'Items remaining', C.DARK], [photos.length, 'Progress photos this week', C.DARK]]);
   const sysNames = [...sys.keys()].sort((a, b) => (QUANTITY_SYSTEMS.indexOf(a) + 1 || 99) - (QUANTITY_SYSTEMS.indexOf(b) + 1 || 99));
   d.section('Installed vs takeoff by system');
-  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.bars(sysNames.map(n => { const s = sys.get(n); return [`${label(n)} (${s.units.size} unit${s.units.size === 1 ? '' : 's'})`, s.inst, s.take]; }));
+  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else { d.note(`Every percentage is a share of the project's total takeoff (${totalTake.toLocaleString('en-US')} items).`); d.bars(sysNames.map(n => { const s = sys.get(n); return [label(n), s.inst, totalTake]; })); }
   for (const n of sysNames) {
     const cats = new Map();
     for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const r = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); r.take += v.take; r.inst += v.inst; }
@@ -168,7 +168,7 @@ export async function quantityReport(ctx) {
     const tot = rows.reduce((a, [, v]) => ({ take: a.take + v.take, inst: a.inst + v.inst }), { take: 0, inst: 0 });
     d.need(rows.length * 18 + 80); // keep a system's bars together on one page
     d.section(`${label(n)} · progress by category`);
-    d.bars(rows.map(([c, v]) => [c, v.inst, v.take]), [tot.inst, tot.take]);
+    d.bars(rows.map(([c, v]) => [c, v.inst, totalTake]), [tot.inst, totalTake]);
   }
   d.section('Units with the most items remaining');
   const rem = new Map(); perUnit.forEach(u => rem.set(u.unit, (rem.get(u.unit) || 0) + (u.take - u.inst)));
