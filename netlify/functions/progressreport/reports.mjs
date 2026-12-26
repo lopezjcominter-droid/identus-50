@@ -142,8 +142,8 @@ export async function quantityReport(ctx) {
         const t = Number(it?.takeoff || 0); if (t <= 0) return;
         const i = Math.min(t, installedKey.get(`${unitId}|${system}|${idx}`) || 0);
         take += t; inst += i;
-        const sy = sys.get(system) || sys.set(system, { take: 0, inst: 0, items: new Map() }).get(system);
-        sy.take += t; sy.inst += i;
+        const sy = sys.get(system) || sys.set(system, { take: 0, inst: 0, items: new Map(), units: new Set() }).get(system);
+        sy.take += t; sy.inst += i; sy.units.add(unitId);
         const key = String(it.description || `Item ${idx + 1}`).trim();
         const row = sy.items.get(key) || sy.items.set(key, { take: 0, inst: 0 }).get(key); row.take += t; row.inst += i;
       });
@@ -159,7 +159,7 @@ export async function quantityReport(ctx) {
   d.kpis([[`${pct(totalInst, totalTake)}%`, 'Installed vs takeoff', C.BLUE], [totalInst, 'Items installed', C.GREEN], [Math.max(0, totalTake - totalInst), 'Items remaining', C.DARK], [photos.length, 'Progress photos this week', C.DARK]]);
   const sysNames = [...sys.keys()].sort((a, b) => (QUANTITY_SYSTEMS.indexOf(a) + 1 || 99) - (QUANTITY_SYSTEMS.indexOf(b) + 1 || 99));
   d.section('Installed vs takeoff by system');
-  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.bars(sysNames.map(n => { const s = sys.get(n); return [label(n), s.inst, s.take]; }));
+  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.bars(sysNames.map(n => { const s = sys.get(n); return [`${label(n)} (${s.units.size} unit${s.units.size === 1 ? '' : 's'})`, s.inst, s.take]; }));
   for (const n of sysNames) {
     const cats = new Map();
     for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const r = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); r.take += v.take; r.inst += v.inst; }
