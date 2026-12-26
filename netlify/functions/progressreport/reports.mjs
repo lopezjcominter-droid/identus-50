@@ -110,10 +110,10 @@ export async function inspectionsReport(ctx) {
 // so it works for any project or model without per-item configuration.
 const QUANTITY_CATEGORIES = {
   'Rough-In': [['Circuits and wiring', /^\s*CKT\b|HOME ?RUN|CIRCUIT|\bWIRE\b/i], ['Site lighting', /SITE LIGHT|SIGN LIGHT|BOLLARD|\bPOLE\b/i], ['Panels and load centers', /LOAD ?CENTER|PANEL|\bMLO\b|BREAKER|DISCONNECT/i], ['Devices and cover plates', /PLATE|COVER|RECEPTACLE|SWITCH|\bDEVICE/i], ['Boxes', /\bBOX|JUNCTION|PANCAKE|\bJ-?BOX/i]],
-  'Trim-Out': [['Cover plates', /PLATE|COVER/i], ['Detectors', /DETECTOR|SMOKE|\bCO\b|CARBON/i], ['Receptacles', /RECEPTACLE|OUTLET/i], ['Switches', /SWITCH|DIMMER/i], ['Fixtures', /FIXTURE|\bTYPE\s+T|LIGHT|FAN|SCONCE/i]],
-  'Lighting': [['Exit and emergency', /\bEXIT\b|EMERGENCY/i], ['Sensors and controls', /SENSOR|DIMMER|CONTROL|OCCUPANCY|SWITCH/i], ['Fans', /\bFAN\b|EXHAUST/i], ['Fixtures', /FIXTURE|LIGHT|SCONCE|CHANDELIER|PENDANT|\bTYPE\s+T|^\s*(CB|DEC|CS|CU|CUE)\b|WRAP|DISK/i]],
-  'Fire Alarm': [['Devices', /STROBE|HORN|DETECTOR|SMOKE|PULL|SPEAKER|CHIME|ANNUNCIATOR|\bFACP\b|MODULE/i], ['Boxes', /\bBOX|JUNCTION|RING/i]],
-  'Data': [['Outlets and plates', /PLATE|JACK|OUTLET|PORT|FACEPLATE|\bCAT\s?\d|DATA|COAX|TV/i], ['Boxes', /\bBOX|RING|JUNCTION/i]]
+  'Trim-Out': [['Cover plates', /PLATE|COVER/i], ['Receptacles', /RECEPT|OUTLET/i], ['Switches and sensors', /SWITCH|DIMMER|SENSOR/i], ['Detectors and alarms', /DETECTOR|SMOKE|STROBE|HORN|\bCO\b|CARBON/i], ['Exit and emergency', /\bEXIT\b|EMERGENCY/i], ['Fans', /\bFAN\b|EXHAUST/i], ['Light fixtures', /FIXTURE|LIGHT|SCONCE|CHANDELIER|PENDANT|WRAP|DISK|\bTYPE\s+T|^\s*(CB|CB1|DEC|CS|CU|CUE)\b/i]],
+  'Lighting': [['Exit and emergency', /\bEXIT\b|EMERGENCY/i], ['Recessed lights', /RECESSED|OCTG|\bDISK\b|\bCAN\b/i], ['Wrap lights', /WRAP|2\s?X\s?4/i], ['Ceiling and pendant lights', /PANCAKE|CHANDELIER|PENDANT|SEMI-?FLUSH|\bFAN\b/i], ['Wall lights', /WALL|SCONCE/i]],
+  'Fire Alarm': [['Devices', /STROBE|HORN|DETECTOR|SMOKE|PULL|SPEAKER|CHIME|ANNUNCIATOR|\bFACP\b|MODULE/i], ['Boxes and covers', /\bBOX|JUNCTION|RING|COVER/i]],
+  'Data': [['Outlets and plates', /PLATE|JACK|OUTLET|PORT|FACEPLATE|\bCAT\s?\d|COAX/i], ['Boxes and covers', /\bBOX|RING|JUNCTION|COVER/i]]
 };
 const quantityCategory = (system, desc) => { const hit = (QUANTITY_CATEGORIES[system] || []).find(([, re]) => re.test(String(desc))); return hit ? hit[0] : 'Other'; };
 
@@ -159,21 +159,21 @@ export async function quantityReport(ctx) {
   d.kpis([[`${pct(totalInst, totalTake)}%`, 'Installed vs takeoff', C.BLUE], [totalInst, 'Items installed', C.GREEN], [Math.max(0, totalTake - totalInst), 'Items remaining', C.DARK], [photos.length, 'Progress photos this week', C.DARK]]);
   const sysNames = [...sys.keys()].sort((a, b) => (QUANTITY_SYSTEMS.indexOf(a) + 1 || 99) - (QUANTITY_SYSTEMS.indexOf(b) + 1 || 99));
   d.section('Installed vs takeoff by system');
-  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.table([{ h: 'System', w: 4 }, { h: 'Takeoff', w: 1.2 }, { h: 'Installed', w: 1.2 }, { h: 'Remaining', w: 1.2 }, { h: '%', w: 1 }], sysNames.map(n => { const s = sys.get(n); return [label(n), String(s.take), String(s.inst), String(s.take - s.inst), `${pct(s.inst, s.take)}%`]; }));
+  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else d.bars(sysNames.map(n => { const s = sys.get(n); return [label(n), s.inst, s.take]; }));
   for (const n of sysNames) {
     const cats = new Map();
     for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const r = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); r.take += v.take; r.inst += v.inst; }
     const order = (QUANTITY_CATEGORIES[n] || []).map(x => x[0]).concat('Other');
     const rows = order.filter(c => cats.has(c)).map(c => [c, cats.get(c)]);
     const tot = rows.reduce((a, [, v]) => ({ take: a.take + v.take, inst: a.inst + v.inst }), { take: 0, inst: 0 });
-    d.section(`${label(n)} · by category`);
-    d.table([{ h: 'Category', w: 5 }, { h: 'Takeoff', w: 1.1 }, { h: 'Installed', w: 1.1 }, { h: 'Remaining', w: 1.1 }, { h: '%', w: 0.9 }],
-      [...rows.map(([c, v]) => [c, String(v.take), String(v.inst), String(v.take - v.inst), `${pct(v.inst, v.take)}%`]), ['Total', String(tot.take), String(tot.inst), String(tot.take - tot.inst), `${pct(tot.inst, tot.take)}%`]]);
+    d.need(rows.length * 18 + 80); // keep a system's bars together on one page
+    d.section(`${label(n)} · progress by category`);
+    d.bars(rows.map(([c, v]) => [c, v.inst, v.take]), [tot.inst, tot.take]);
   }
   d.section('Units with the most items remaining');
   const rem = new Map(); perUnit.forEach(u => rem.set(u.unit, (rem.get(u.unit) || 0) + (u.take - u.inst)));
-  const top = [...rem.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 25);
-  if (!top.length) d.note('Nothing remaining.'); else d.table([{ h: 'Unit', w: 1 }, { h: 'Location', w: 3 }, { h: 'Items remaining', w: 1.5 }], top.map(([id, v]) => [unitCell(ctx, id, 'overview'), unitWhere(ctx, id), String(v)]));
+  const top = [...rem.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  if (!top.length) d.note('Nothing remaining.'); else d.bars(top.map(([id, v]) => [`${unitLabel(ctx, id)} · ${unitWhere(ctx, id)}`, v, top[0][1], `${v.toLocaleString('en-US')} remaining`]));
   if (photos.length) { d.newPage(); d.section('Progress photos this week'); await d.photos(photos.map(p => ({ img: p.img, cap1: `Unit ${p.unit} · ${label(p.system)}`, cap2: `${fmtDate(p.t, ctx.tz)}${p.by ? ' · ' + p.by : ''}` }))); }
   const bytes = await d.finish();
   return { key: 'quantity', filename: fname(ctx.name, 'Quantity', ctx.now), bytes, vars: { qty_pct: pct(totalInst, totalTake), qty_installed: totalInst, qty_remaining: Math.max(0, totalTake - totalInst) },
