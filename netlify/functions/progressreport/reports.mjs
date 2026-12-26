@@ -170,10 +170,6 @@ export async function quantityReport(ctx) {
     d.section(`${label(n)} · progress by category`);
     d.bars(rows.map(([c, v]) => [c, v.inst, v.take]), [tot.inst, tot.take]);
   }
-  d.section('Units with the most items remaining');
-  const rem = new Map(); perUnit.forEach(u => rem.set(u.unit, (rem.get(u.unit) || 0) + (u.take - u.inst)));
-  const top = [...rem.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
-  if (!top.length) d.note('Nothing remaining.'); else d.bars(top.map(([id, v]) => [`${unitLabel(ctx, id)} · ${unitWhere(ctx, id)}`, v, top[0][1], `${v.toLocaleString('en-US')} remaining`]));
   if (photos.length) { d.newPage(); d.section('Progress photos this week'); await d.photos(photos.map(p => ({ img: p.img, cap1: `Unit ${p.unit} · ${label(p.system)}`, cap2: `${fmtDate(p.t, ctx.tz)}${p.by ? ' · ' + p.by : ''}` }))); }
   const bytes = await d.finish();
   return { key: 'quantity', filename: fname(ctx.name, 'Quantity', ctx.now), bytes, vars: { qty_pct: pct(totalInst, totalTake), qty_installed: totalInst, qty_remaining: Math.max(0, totalTake - totalInst) },
