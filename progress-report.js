@@ -9,7 +9,7 @@
   const canManage = () => window.userRole === 'admin' || window.userRole === 'pm';
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const DEFAULT_SUBJECT = '{project} – Weekly Reports | Week Ending {date}';
-  const DEFAULT_BODY = `Good afternoon,
+  const DEFAULT_BODY = `{greeting},
 
 Please find attached the weekly reports for {project}, covering the week ending {date}.
 

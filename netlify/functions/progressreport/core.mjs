@@ -116,9 +116,12 @@ async function buildOnce(projectId, settings, now, opts) {
   const extraVars = Object.assign({}, ...extras.map(x => x.vars || {}));
   const summary = ['Progress: ' + S.overall.toFixed(0) + '% overall (' + sign(S.delta) + ' pts this week)', ...extras.flatMap(x => x.lines || [])].map(l => '• ' + l).join('\n');
   const vars = { ...extraVars, summary, project: g.name, date, overall: S.overall.toFixed(0), delta: sign(S.delta) + ' pts', completed: S.completed, systems_total: S.total, active_units: S.activeUnits, photos_week: g.photos.length, contact_email: settings?.sender_title || 'your Aireko project manager' };
+  // Greeting follows the send time in the project's time zone; a hard-coded "Good afternoon," at the start of a saved body adapts too.
+  const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: settings?.timezone || 'America/New_York' }).format(now)) % 24;
+  vars.greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const fill = t => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
   const subject = fill(settings?.subject || '{project} – Weekly Progress Report | Week Ending {date}');
-  const { html, text } = emailParts(fill(settings?.body || ''));
+  const { html, text } = emailParts(fill(settings?.body || '').replace(/^(\s*)Good (morning|afternoon|evening)\b/i, `$1${vars.greeting}`));
   const filename = `${g.name.replace(/[^\w]+/g, '_')}_Progress_Report_${new Date(now).toISOString().slice(0, 10)}.pdf`;
 
   // Photos: spread over the systems (round-robin, newest first), at most opts.maxPhotos.
