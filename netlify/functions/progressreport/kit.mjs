@@ -42,7 +42,7 @@ export async function createDoc({ title, project, tz, now, since }) {
       d.page.drawText(t, { x: M + 4, y: d.y - 8, size: 8.5, font: f, color: C.DARK });
       d.page.drawRectangle({ x: x0, y: d.y - 9, width: bw, height: bh, color: C.HEAD });
       if (take && inst) d.page.drawRectangle({ x: x0, y: d.y - 9, width: Math.max(1.5, bw * Math.min(1, inst / take)), height: bh, color: C.BLUE });
-      const r = safe(right || `${inst.toLocaleString('en-US')} / ${take.toLocaleString('en-US')} · ${p}%`);
+      const r = safe(right || `${p}%`);
       d.page.drawText(r, { x: W - M - f.widthOfTextAtSize(r, 8), y: d.y - 8, size: 8, font: f, color: C.DARK });
       d.y -= 18;
     };
