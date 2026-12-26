@@ -66,6 +66,15 @@ This is an automated message. Please do not reply to this e-mail. For questions,
         </div>
       </div>`;
     document.body.appendChild(m);
+    // The opening greeting follows the chosen send time (before noon / before 6 pm / evening).
+    const greetingFor = t => { const h = Number(String(t || '18:00').split(':')[0]); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+    const syncGreeting = () => {
+      const ta = document.getElementById('prRepBody'), tm = document.getElementById('prRepTime'); if (!ta || !tm) return;
+      ta.value = ta.value.replace(/^(\s*)(Good (morning|afternoon|evening)|\{greeting\})/i, `$1${greetingFor(tm.value)}`);
+    };
+    document.getElementById('prRepTime')?.addEventListener('input', syncGreeting);
+    document.getElementById('prRepTime')?.addEventListener('change', syncGreeting);
+    syncGreeting();
   };
   window.prDefaultBody = () => DEFAULT_BODY;
 
