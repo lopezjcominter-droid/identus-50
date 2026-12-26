@@ -168,11 +168,11 @@ export async function quantityReport(ctx) {
   d.kpis([[`${pct(totalInst, totalTake)}%`, 'Installed vs takeoff', C.BLUE], [totalInst, 'Items installed', C.GREEN], [Math.max(0, totalTake - totalInst), 'Items remaining', C.DARK], [photos.length, 'Progress photos this week', C.DARK]]);
   const sysNames = [...sys.keys()].sort((a, b) => (QUANTITY_SYSTEMS.indexOf(a) + 1 || 99) - (QUANTITY_SYSTEMS.indexOf(b) + 1 || 99));
   d.section('Installed vs takeoff by system');
-  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else { d.note('Each percentage is installed items vs the takeoff of that same system or category.'); d.bars(sysNames.map(n => { const s = sys.get(n); return [`${label(n)} (${s.units.size} unit${s.units.size === 1 ? '' : 's'})`, s.inst, s.take]; })); }
+  if (!sysNames.length) d.note('No takeoff quantities are loaded yet.'); else { d.note(`Each system is a share of the project's total takeoff (${totalTake.toLocaleString('en-US')} items).`); d.bars(sysNames.map(n => { const s = sys.get(n); return [label(n), s.inst, totalTake]; })); }
   const cats = new Map();
   for (const n of sysNames) for (const [k, v] of sys.get(n).items) { const c = quantityCategory(n, k); const x = cats.get(c) || cats.set(c, { take: 0, inst: 0 }).get(c); x.take += v.take; x.inst += v.inst; }
   const catRows = QUANTITY_CATEGORY_ORDER.filter(c => cats.has(c)).map(c => [c, cats.get(c).inst, cats.get(c).take]);
-  if (catRows.length) { d.need(catRows.length * 18 + 80); d.section('Progress by category (all systems together)'); d.bars(catRows, [totalInst, totalTake]); }
+  if (catRows.length) { d.need(catRows.length * 18 + 80); d.section('Progress by category (all systems together)'); d.note('Each category is installed vs the takeoff of that category across the whole project.'); d.bars(catRows, [totalInst, totalTake]); }
   if (photos.length) { d.newPage(); d.section('Progress photos this week'); await d.photos(photos.map(p => ({ img: p.img, cap1: `Unit ${p.unit} · ${label(p.system)}`, cap2: `${fmtDate(p.t, ctx.tz)}${p.by ? ' · ' + p.by : ''}` }))); }
   const bytes = await d.finish();
   return { key: 'quantity', filename: fname(ctx.name, 'Quantity', ctx.now), bytes, vars: { qty_pct: pct(totalInst, totalTake), qty_installed: totalInst, qty_remaining: Math.max(0, totalTake - totalInst) },
