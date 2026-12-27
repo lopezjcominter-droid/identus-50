@@ -1,5 +1,5 @@
 [build]
-  command = "echo static"
+  command = "node scripts/stamp-version.mjs || echo static"
   publish = "."
 
 [functions]
@@ -27,3 +27,9 @@
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache"
+
+# The version stamp is read on every visit; it must never come from a cache.
+[[headers]]
+  for = "/version.json"
+  [headers.values]
+    Cache-Control = "no-store"
