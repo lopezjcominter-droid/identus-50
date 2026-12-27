@@ -33,6 +33,8 @@
     return new Promise(res => { if (!queue.has(p)) queue.set(p, []); queue.get(p).push(s => res(s || (failed(p) && /_t\.jpg$/i.test(p) ? sign(String(url).replace(/_t\.jpg(?=$|[?#])/i, '.jpg')) : url))); if (!timer) timer = setTimeout(flush, 15); });
   }
   const signSync = url => { const p = pathOf(String(url || '')); return p ? hit(p) : null; };
+  // After a pending photo finishes uploading, drop any cached "not found" answer for it (and its small copy).
+  window.sbSignForget = p => { cache.delete(p); cache.delete(String(p).replace(/\.jpe?g$/i, '_t.jpg')); };
   window.sbSign = sign; window.sbSignSync = signSync; window.sbIsStorageUrl = u => !!pathOf(String(u || ''));
 
   // new Image().src = url / img.src = url
