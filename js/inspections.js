@@ -638,6 +638,8 @@ async function inspPersistRemoteRecord(record) {
     const { error: itemError } = await sbClient.from('inspection_record_items').insert(itemPayload);
     if (itemError) throw itemError;
   }
+  // Failed inspection: e-mail the project's admins/PMs right away.
+  if ((record.failedCount || 0) > 0 && typeof window.notifyEvent === 'function') window.notifyEvent('inspection_failed', record._remoteId);
 }
 
 async function inspPersistRemoteDraft(draft) {
