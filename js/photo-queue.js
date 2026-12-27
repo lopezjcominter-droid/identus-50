@@ -13,7 +13,7 @@
   const RE = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/identus-files\/([^?#]+)/;
   const UPLOAD_TIMEOUT = 60000, KEEP_AFTER_UPLOAD = 15 * 60 * 1000;
   const mem = new Map();          // path -> { blob, thumb, urls:{}, doneAt }
-  let running = false, lastError = '', badge = null, panel = null, loaded = false;
+  let running = false, lastError = '', badge = null, panel = null, loaded = false, pendingNow = 0;
 
   const client = () => { try { return typeof sbClient !== 'undefined' ? sbClient : null; } catch (_) { return null; } };
   const idb = () => new Promise((res, rej) => {
@@ -50,10 +50,13 @@
     if (!document.body) return;
     ensureUi();
     const items = await allItems();
-    if (!items.length) { badge.style.display = 'none'; if (panel) panel.remove(), panel = null; return; }
+    if (!items.length) { pendingNow = 0; badge.style.display = 'none'; if (panel) panel.remove(), panel = null; return; }
     badge.style.display = 'block';
-    badge.style.background = navigator.onLine ? '#1E40AF' : '#B45309';
-    badge.textContent = `${navigator.onLine ? '📤' : '📴'} ${items.length} photo${items.length === 1 ? '' : 's'} pending`;
+    const oldestAt = items.reduce((m, i) => Math.min(m, i.createdAt || Date.now()), Date.now());
+    const stale = items.length >= 10 || (Date.now() - oldestAt) > 10 * 60000;
+    pendingNow = items.length;
+    badge.style.background = stale ? '#B91C1C' : (navigator.onLine ? '#1E40AF' : '#B45309');
+    badge.textContent = `${stale ? '⚠️' : (navigator.onLine ? '📤' : '📴')} ${items.length} photo${items.length === 1 ? '' : 's'} pending${stale ? ' - keep the app open' : ''}`;
     if (panel) fillPanel(items);
   }
   function fillPanel(items) {
@@ -143,6 +146,9 @@
     (await allItems()).forEach(remember);
     refreshUi(); setTimeout(() => drain(), 3000);
   }
+  // Closing the app with photos still pending: warn, and ask the browser not to evict the stored photos.
+  window.addEventListener('beforeunload', e => { if (pendingNow > 0) { e.preventDefault(); e.returnValue = ''; } });
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (_) {}
   window.addEventListener('online', () => { refreshUi(); setTimeout(() => drain(true), 1000); });
   window.addEventListener('offline', refreshUi);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) drain(); });
