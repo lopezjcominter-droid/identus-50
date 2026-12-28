@@ -11790,9 +11790,12 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       let idx = Math.max(0, group.length ? group.indexOf(el) : 0);
       const o = document.createElement('div');
       o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;';
-      const arrow = (id, side, label) => `<button type="button" id="${id}" aria-label="${label}" style="position:fixed;top:50%;${side}:10px;transform:translateY(-50%);width:48px;height:64px;border:none;border-radius:10px;background:rgba(255,255,255,.88);color:#111827;font-size:28px;cursor:pointer;z-index:2">${side === 'left' ? '◀' : '▶'}</button>`;
-      o.innerHTML = `<img id="pfImg" src="${urls[idx]}" style="max-width:88vw;max-height:78vh;border-radius:8px;touch-action:pan-y;">
-        ${urls.length > 1 ? arrow('pfPrev', 'left', 'Previous photo') + arrow('pfNext', 'right', 'Next photo') : ''}
+      const arrow = (id, label, glyph) => `<button type="button" id="${id}" aria-label="${label}" style="flex:0 0 auto;width:42px;height:60px;border:none;border-radius:10px;background:rgba(255,255,255,.88);color:#111827;font-size:24px;cursor:pointer">${glyph}</button>`;
+      o.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:10px;max-width:98vw;">
+          ${urls.length > 1 ? arrow('pfPrev', 'Previous photo', '◀') : ''}
+          <img id="pfImg" src="${urls[idx]}" style="min-width:0;max-width:${urls.length > 1 ? 'calc(98vw - 104px)' : '95vw'};max-height:78vh;border-radius:8px;touch-action:pan-y;">
+          ${urls.length > 1 ? arrow('pfNext', 'Next photo', '▶') : ''}
+        </div>
         <div id="pfCount" style="color:#fff;font-size:13px;min-height:16px"></div>
         <div style="display:flex;gap:10px;">
           <button type="button" id="pfDl" style="background:#0B5394;color:#fff;border:none;padding:10px 20px;border-radius:6px;font-weight:600;font-size:14px;cursor:pointer;">⬇ Download</button>
