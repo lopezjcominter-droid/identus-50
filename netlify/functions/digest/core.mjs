@@ -34,7 +34,7 @@ export async function loadSettings(projectId) {
 export async function buildDigest(projectId, settings, now = new Date()) {
   const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
   const [project] = await rest(`/rest/v1/projects?id=eq.${projectId}&select=name`);
-  const units = await rest(`/rest/v1/units?project_id=eq.${projectId}&select=id,unit_number,building_id`);
+  const units = await rest(`/rest/v1/units?project_id=eq.${projectId}&kind=eq.apartment&select=id,unit_number,building_id`);
   const buildings = await rest(`/rest/v1/buildings?project_id=eq.${projectId}&select=id,name`);
   const buildingName = new Map((buildings || []).map(b => [b.id, b.name]));
   const unitLabel = new Map((units || []).map(u => [u.id, `${u.unit_number} · ${buildingName.get(u.building_id) || ''}`.trim()]));
