@@ -11791,10 +11791,11 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       const o = document.createElement('div');
       o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;';
       const chev = d => `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-      const arrow = (id, label, side, d) => `<button type="button" id="${id}" aria-label="${label}" style="position:absolute;top:50%;${side}:6px;transform:translateY(-50%);width:44px;height:64px;display:flex;align-items:center;justify-content:center;border:none;background:none;color:#fff;filter:drop-shadow(0 1px 3px rgba(0,0,0,.65));cursor:pointer;padding:0">${chev(d)}</button>`;
-      o.innerHTML = `<div style="position:relative;display:flex;max-width:96vw;">
-          <img id="pfImg" src="${urls[idx]}" style="max-width:96vw;max-height:78vh;border-radius:10px;touch-action:pan-y;display:block;">
-          ${urls.length > 1 ? arrow('pfPrev', 'Previous photo', 'left', 'M15 5l-7 7 7 7') + arrow('pfNext', 'Next photo', 'right', 'M9 5l7 7-7 7') : ''}
+      const arrow = (id, label, d) => `<button type="button" id="${id}" aria-label="${label}" style="flex:0 0 auto;width:40px;height:64px;display:flex;align-items:center;justify-content:center;border:none;background:none;color:#fff;cursor:pointer;padding:0">${chev(d)}</button>`;
+      o.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:4px;max-width:100vw;">
+          ${urls.length > 1 ? arrow('pfPrev', 'Previous photo', 'M15 5l-7 7 7 7') : ''}
+          <img id="pfImg" src="${urls[idx]}" style="min-width:0;max-width:${urls.length > 1 ? 'calc(100vw - 96px)' : '95vw'};max-height:78vh;border-radius:10px;touch-action:pan-y;display:block;">
+          ${urls.length > 1 ? arrow('pfNext', 'Next photo', 'M9 5l7 7-7 7') : ''}
         </div>
         <div id="pfCount" style="color:#fff;font-size:13px;min-height:16px"></div>
         <div style="display:flex;gap:10px;">
