@@ -11707,22 +11707,71 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       });
     }
 
+    // ===== Photos tab: grouped by day, with quick filters and a calendar =====
+    let photoViewCtx = null;
+    const photoView = { key: '', range: 'all', from: '', to: '', cal: false, open: {} };
+    const photoDayKey = ms => { const d = new Date(ms); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+    const photoDayLabel = key => key === 'none' ? 'No date' : new Date(key + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    function photoRerender() {
+      const pc = document.getElementById('photoContent');
+      if (pc && photoViewCtx) pc.innerHTML = generatePhotosForSystem(photoViewCtx.unit, photoViewCtx.system);
+    }
+    function photoSetRange(range) { photoView.range = range; photoView.from = photoView.to = ''; photoView.open = {}; photoRerender(); }
+    function photoToggleCal() { photoView.cal = !photoView.cal; photoRerender(); }
+    function photoSetDate(which, value) { photoView[which] = value; photoView.range = 'custom'; photoView.open = {}; photoRerender(); }
+    function photoToggleDay(key) { photoView.open[key] = !photoView.open[key]; photoRerender(); }
+    function photoRangeBounds() {
+      const now = new Date(); const day = d => photoDayKey(d.getTime());
+      if (photoView.range === 'today') return [day(now), day(now)];
+      if (photoView.range === 'week') { const m = new Date(now); m.setDate(now.getDate() - ((now.getDay() + 6) % 7)); return [day(m), day(now)]; }
+      if (photoView.range === 'month') return [day(new Date(now.getFullYear(), now.getMonth(), 1)), day(now)];
+      if (photoView.range === 'custom') return [photoView.from || '0000-00-00', photoView.to || photoView.from || '9999-99-99'];
+      return null;
+    }
     function generatePhotosForSystem(unit, system) {
       const sysData = unit.systems[system];
       const imgs = [];
-      ((sysData && sysData.events) || []).forEach((ev, ei) => (ev.images || []).forEach((b, ii) => imgs.push({ b, ei, ii })));
+      ((sysData && sysData.events) || []).forEach((ev, ei) => (ev.images || []).forEach((b, ii) => imgs.push({ b, ei, ii, t: systemEventTime(ev) })));
       if (!sysData || ((sysData.photos || 0) === 0 && imgs.length === 0)) {
         return '<p style="color: #9CA3AF; text-align: center; padding: 20px;">No photos recorded</p>';
       }
+      photoViewCtx = { unit, system };
+      const viewKey = `${unit.id || unit.apt}|${unit.building || ''}|${unit.floor || ''}|${system}`;
+      if (photoView.key !== viewKey) Object.assign(photoView, { key: viewKey, range: 'all', from: '', to: '', cal: false, open: {} });
       const sq = JSON.stringify(system).replace(/"/g, '&quot;');
-      let html = '<div class="photo-grid">';
-      imgs.forEach(o => {
-      html += `<div class="photo-item" style="padding:0;overflow:hidden;position:relative;"><img loading="lazy" src="${storageThumbnailUrl(o.b, 320)}" data-full="${o.b}" onerror="this.onerror=null;this.src=this.dataset.full" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" onclick="openPhotoFull(this.dataset.full || this.src)">${photoXBtn(`deleteUnitPhoto(${sq},${o.ei},${o.ii})`)}</div>`;
-      });
       const missing = Math.max(0, (sysData.photos || 0) - imgs.length);
-      for (let i = 0; i < missing; i++) html += `<div class="photo-item" title="Photo image not stored" style="position:relative;">📷${photoXBtn(`deleteUnitPhoto(${sq},-1,0)`)}</div>`;
-      html += '</div>';
-      html += `<p style="font-size: 12px; color: #6B7280; text-align: center;">${Math.max(sysData.photos || 0, imgs.length)} photo(s) recorded</p>`;
+      const bounds = photoRangeBounds();
+      const groups = new Map();
+      // systemEventTime() returns Jan 1 2000 for events without a date, so those go to 'No date'
+      imgs.forEach(o => { const k = o.t > 978307200000 ? photoDayKey(o.t) : 'none'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); });
+      if (missing && !groups.has('none')) groups.set('none', []);
+      const keys = [...groups.keys()].sort((a, b) => a === 'none' ? 1 : b === 'none' ? -1 : b.localeCompare(a));
+      const visible = keys.filter(k => !bounds || (k !== 'none' && k >= bounds[0] && k <= bounds[1]));
+      const total = visible.reduce((n, k) => n + groups.get(k).length + (k === 'none' ? missing : 0), 0);
+      const chip = (id, label) => `<button type="button" onclick="photoSetRange('${id}')" style="padding:5px 10px;border-radius:14px;border:1px solid ${photoView.range === id ? '#1E40AF' : '#D1D5DB'};background:${photoView.range === id ? '#1E40AF' : '#fff'};color:${photoView.range === id ? '#fff' : '#374151'};font-size:12px;cursor:pointer">${label}</button>`;
+      const dated = keys.filter(k => k !== 'none');
+      let html = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px">${chip('all', 'All')}${chip('today', 'Today')}${chip('week', 'This week')}${chip('month', 'This month')}`
+        + `<button type="button" onclick="photoToggleCal()" style="padding:5px 10px;border-radius:14px;border:1px solid ${photoView.range === 'custom' ? '#1E40AF' : '#D1D5DB'};background:${photoView.range === 'custom' ? '#1E40AF' : '#fff'};color:${photoView.range === 'custom' ? '#fff' : '#374151'};font-size:12px;cursor:pointer">📅 Pick day / range</button></div>`;
+      if (photoView.cal || photoView.range === 'custom') {
+        const lo = dated.length ? dated[dated.length - 1] : '', hi = dated.length ? dated[0] : '';
+        html += `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;font-size:12px;color:#374151">From <input type="date" value="${photoView.from}" min="${lo}" max="${hi}" onchange="photoSetDate('from', this.value)" style="padding:4px 6px;border:1px solid #D1D5DB;border-radius:6px"> to <input type="date" value="${photoView.to}" min="${lo}" max="${hi}" onchange="photoSetDate('to', this.value)" style="padding:4px 6px;border:1px solid #D1D5DB;border-radius:6px"> <span style="color:#6B7280">(leave "to" empty for a single day)</span></div>`;
+      }
+      html += `<p style="font-size:12px;color:#6B7280;margin:0 0 8px">${total} photo${total === 1 ? '' : 's'}${bounds ? ' in this filter' : ''} · ${Math.max(sysData.photos || 0, imgs.length)} total</p>`;
+      if (!visible.length) html += '<p style="color:#9CA3AF;text-align:center;padding:16px">No photos in this period.</p>';
+      visible.forEach((k, idx) => {
+        const list = groups.get(k); const count = list.length + (k === 'none' ? missing : 0);
+        const isOpen = photoView.open[k] === undefined ? idx === 0 : photoView.open[k];
+        html += `<div style="margin-bottom:6px"><button type="button" onclick="photoToggleDay('${k}')" style="width:100%;text-align:left;padding:8px 10px;background:#F3F4F6;border:0;border-radius:8px;font-size:13px;font-weight:600;color:#111827;cursor:pointer">${isOpen ? '▼' : '▶'} ${photoDayLabel(k)} · ${count} photo${count === 1 ? '' : 's'}</button>`;
+        if (isOpen) {
+          html += '<div class="photo-grid" style="margin-top:8px">';
+          list.forEach(o => {
+            html += `<div class="photo-item" style="padding:0;overflow:hidden;position:relative;"><img loading="lazy" src="${storageThumbnailUrl(o.b, 320)}" data-full="${o.b}" onerror="this.onerror=null;this.src=this.dataset.full" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" onclick="openPhotoFull(this.dataset.full || this.src)">${photoXBtn(`deleteUnitPhoto(${sq},${o.ei},${o.ii})`)}</div>`;
+          });
+          if (k === 'none') for (let i = 0; i < missing; i++) html += `<div class="photo-item" title="Photo image not stored" style="position:relative;">📷${photoXBtn(`deleteUnitPhoto(${sq},-1,0)`)}</div>`;
+          html += '</div>';
+        }
+        html += '</div>';
+      });
       return html;
     }
 
