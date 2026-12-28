@@ -79,7 +79,17 @@ function summarize(g) {
   };
 }
 
-function emailParts(text) {
+// Four KPI tiles shown above the summary bullets (only for the reports that are included).
+function kpiTiles(vars) {
+  const t = [['Overall progress', `${vars.overall}%`, vars.delta + ' this week']];
+  if ('punch_open' in vars) t.push(['Open punch items', vars.punch_open, `${vars.punch_closed_week} closed this week`]);
+  if ('insp_week' in vars) t.push(['Inspections this week', vars.insp_week, `${vars.insp_still_failing} still failing`]);
+  if ('final_passed' in vars) t.push(['Official Final passed', vars.final_passed, `${vars.final_ready} ready`]);
+  const w = Math.floor(100 / t.length);
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 14px;border-collapse:separate;border-spacing:6px 0"><tr>${t.map(([l, v, n]) => `<td width="${w}%" style="background:#F1F5F9;border-radius:8px;padding:10px 8px;text-align:center;vertical-align:top"><div style="font-size:8.5pt;color:#64748B">${esc(l)}</div><div style="font-size:18pt;font-weight:700;color:#1E3A8A;line-height:1.2">${esc(String(v))}</div><div style="font-size:8pt;color:#64748B">${esc(String(n))}</div></td>`).join('')}</tr></table>`;
+}
+
+function emailParts(text, tiles) {
   const para = p => {
     const lines = p.split('\n');
     if (lines.every(l => /^\s*[•\-]\s+/.test(l))) return `<ul style="margin:0 0 12px 18px;padding:0">${lines.map(l => `<li style="margin:0 0 2px">${esc(l.replace(/^\s*[•\-]\s+/, ''))}</li>`).join('')}</ul>`;
@@ -88,7 +98,7 @@ function emailParts(text) {
   const [rawMain, notice] = text.split(/\n\s*\n(?=This is an automated message)/);
   const mainText = rawMain.replace(/\s*Aireko QA\/QC Automated System\s*$/, '');
   const html = `<span style="display:none;font-size:0;color:transparent">IDSTART-7Q</span><div style="font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt;color:#000">
-    ${mainText.trim().split(/\n{2,}/).map(para).join('')}
+    ${(() => { const h = mainText.trim().split(/\n{2,}/).map(para).join(''); const i = h.indexOf('<ul'); return tiles && i >= 0 ? h.slice(0, i) + tiles + h.slice(i) : h; })()}
     <p style="margin:16px 0 0;font-size:10pt;line-height:1.35">Aireko QA/QC Automated System<br><b>${COMPANY[0]}</b><br>${COMPANY[1]}<br>${COMPANY[2]}<br>${COMPANY[3].replace(' | ', '<br>')}<br><a href="https://www.airekoenergygroup.com" style="color:#0563C1">${COMPANY[4]}</a></p>
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 0;border-collapse:collapse"><tr>
       <td style="vertical-align:middle;padding:0 10px 0 0"><img src="${APP_URL}/assets/aeg-logo.png" alt="AEG Aireko Energy Group" height="44" style="height:44px;width:auto;border:0;display:block"></td>
@@ -121,7 +131,7 @@ async function buildOnce(projectId, settings, now, opts) {
   vars.greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const fill = t => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
   const subject = fill(settings?.subject || '{project} – Weekly Progress Report | Week Ending {date}');
-  const { html, text } = emailParts(fill(settings?.body || '').replace(/^(\s*)Good (morning|afternoon|evening)\b/i, `$1${vars.greeting}`));
+  const { html, text } = emailParts(fill(settings?.body || '').replace(/^(\s*)Good (morning|afternoon|evening)\b/i, `$1${vars.greeting}`), kpiTiles(vars));
   const filename = `${g.name.replace(/[^\w]+/g, '_')}_Progress_Report_${new Date(now).toISOString().slice(0, 10)}.pdf`;
 
   // Photos: spread over the systems (round-robin, newest first), at most opts.maxPhotos.
