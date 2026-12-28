@@ -1599,10 +1599,46 @@ Object.assign(APP_TRANSLATIONS.en, {
           const saved = byKey.get(areaSystemsKey(area)); if (!saved) return;
           Object.entries(saved).forEach(([system, value]) => { if (area.systems?.[system] && value) { area.systems[system] = { ...area.systems[system], ...value }; changed = true; } });
         });
+        if (await hydrateCorridorSystems()) changed = true;
         areaOutboxApply();
         if (changed && typeof renderSpecialAreas === 'function') { renderSpecialAreas(); if (typeof updateMetrics === 'function') updateMetrics(); if (typeof updateCharts === 'function') updateCharts(); }
         flushAreaOutbox();
       } catch (error) { console.warn('Special area progress unavailable.', error); areaOutboxApply(); if (typeof renderSpecialAreas === 'function') renderSpecialAreas(); }
+    }
+    // Hallways now keep their per-system progress, photos and events on their own `units` row (kind = 'corridor') in
+    // unit_systems_status, like apartments. quantity_area_states stays as a copy. Older data that only exists in
+    // quantity_area_states is copied to the unit row once (idempotent: only what the row is missing).
+    let corridorHydrating = null;
+    function hydrateCorridorSystems() {
+      if (corridorHydrating) return corridorHydrating;
+      corridorHydrating = (async () => {
+        try {
+          const areas = (specialAreaData || []).filter(a => a.unitId); if (!areas.length || !sbClient) return false;
+          const ids = [...new Set(areas.map(a => a.unitId))];
+          const { data: rows, error } = await sbClient.from('unit_systems_status').select('unit_id,system_id,progress,status,photos,events,updated_at').in('unit_id', ids);
+          if (error) throw error;
+          const by = new Map((rows || []).map(r => [`${r.unit_id}|${canonicalSystemName(r.system_id)}`, r]));
+          let changed = false;
+          for (const area of areas) {
+            for (const [system, cur] of Object.entries(area.systems || {})) {
+              const server = by.get(`${area.unitId}|${system}`);
+              const serverEvents = server ? parseSystemEvents(server.events) : [];
+              const keys = new Set(serverEvents.map(systemEventKey));
+              const localHas = (cur.events || []).length > 0 || Number(cur.photos) > 0;
+              const legacyExtra = localHas && (!server || (cur.events || []).some(e => !keys.has(systemEventKey(e))));
+              if (legacyExtra) {
+                try { await writeUnitSystemMerged(area.unitId, system, cur, { useBase: false, target: cur }); changed = true; } catch (e) { console.warn('Hallway data copy failed', e); }
+              } else if (server) {
+                Object.assign(cur, { progress: Number(server.progress || 0), status: server.status || 'Behind', photos: Number(server.photos || 0), events: serverEvents });
+                rememberSystemBase(area.unitId, system, cur); changed = true;
+              }
+            }
+          }
+          return changed;
+        } catch (e) { console.warn('Hallway progress rows unavailable', e); return false; }
+        finally { corridorHydrating = null; }
+      })();
+      return corridorHydrating;
     }
     const areaSystemsPayload = area => {
       const systems = {};
@@ -1611,6 +1647,12 @@ Object.assign(APP_TRANSLATIONS.en, {
     };
     async function saveAreaSystems(area) {
       if (!sbClient || !PROJECT_ID) throw new Error('not connected');
+      if (area.unitId) {
+        for (const [system, value] of Object.entries(area.systems || {})) {
+          const touched = (value?.events || []).length > 0 || Number(value?.photos) > 0 || unitSystemBases.has(`${area.unitId}|${system}`);
+          if (touched) await writeUnitSystemMerged(area.unitId, system, value, { target: value });
+        }
+      }
       const { error } = await sbClient.from('quantity_area_states').upsert({ project_id: PROJECT_ID, area_key: areaSystemsKey(area), payload: { systems: areaSystemsPayload(area) }, updated_at: new Date().toISOString() }, { onConflict: 'project_id,area_key' });
       if (error) throw error;
     }
@@ -1630,7 +1672,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (navigator.onLine && !/fetch|network|load failed|timeout/i.test(String(e?.message || ''))) throw e;
         const key = areaSystemsKey(area);
         const list = areaOutboxLoad().filter(entry => !(entry.project === PROJECT_ID && entry.key === key));
-        list.push({ project: PROJECT_ID, key, systems: areaSystemsPayload(area) }); areaOutboxSave(list);
+        list.push({ project: PROJECT_ID, key, unitId: area.unitId || null, systems: areaSystemsPayload(area) }); areaOutboxSave(list);
         if (typeof toast === 'function') toast('📴 Saved on this device — will sync when you reconnect');
         return { queued: true };
       }
@@ -1643,6 +1685,7 @@ Object.assign(APP_TRANSLATIONS.en, {
       try {
         for (const entry of list.filter(x => x.project === PROJECT_ID)) {
           try {
+            if (entry.unitId) for (const [system, value] of Object.entries(entry.systems || {})) await writeUnitSystemMerged(entry.unitId, system, value, { useBase: false });
             const { error } = await sbClient.from('quantity_area_states').upsert({ project_id: PROJECT_ID, area_key: entry.key, payload: { systems: entry.systems || {} }, updated_at: new Date().toISOString() }, { onConflict: 'project_id,area_key' });
             if (error) throw error;
             areaOutboxSave(areaOutboxLoad().filter(x => !(x.project === entry.project && x.key === entry.key))); done++;
@@ -6792,6 +6835,7 @@ Object.assign(APP_TRANSLATIONS.en, {
           .map(a => ({ unit_number: corridorUnitNumber(a), floor: a.floor, building_id: bid.get(a.building), project_id: PROJECT_ID, kind: 'corridor' }));
         if (rows.length) { const { error } = await sbClient.from('units').insert(rows); if (error) throw error; }
         corridorUnits = await load(); linkCorridorUnits();
+        if (await hydrateCorridorSystems() && typeof renderSpecialAreas === 'function') renderSpecialAreas();
       } catch (e) { console.warn('Hallway rows could not be synced', e); }
     }
     function linkCorridorUnits() {
@@ -7813,6 +7857,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         rememberSyncedUnits(data);
         unitSystemBases.clear();
         rememberUnitSystemBases(data);
+        hydrateCorridorSystems().then(ch => { if (ch && typeof renderSpecialAreas === 'function') renderSpecialAreas(); }).catch(() => {}); // the clear() above dropped the hallway bases
         saveRemoteDataCache();
 
         console.log('✅ Loaded', data.length, 'units from Supabase');
