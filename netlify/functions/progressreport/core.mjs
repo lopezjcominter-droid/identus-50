@@ -34,7 +34,7 @@ export async function loadProgressSettings(projectId) {
 async function gather(projectId, settings, now) {
   const [project] = await rest(`/rest/v1/projects?id=eq.${projectId}&select=name`);
   const buildings = new Map((await restAll(`/rest/v1/buildings?project_id=eq.${projectId}&select=id,name&order=id`) || []).map(b => [b.id, b.name]));
-  const units = await restAll(`/rest/v1/units?project_id=eq.${projectId}&select=id,unit_number,floor,building_id&order=id`);
+  const units = await restAll(`/rest/v1/units?project_id=eq.${projectId}&kind=eq.apartment&select=id,unit_number,floor,building_id&order=id`);
   const rows = await restAll(`/rest/v1/unit_systems_status?project_id=eq.${projectId}&select=unit_id,system_id,progress,status,photos,events,updated_at&order=unit_id`, 200);
   const unitById = new Map(units.map(u => [u.id, { id: u.id, apt: u.unit_number, floor: u.floor || '', building: buildings.get(u.building_id) || '', systems: {} }]));
   const lastSent = Date.parse(settings?.last_sent_at || '');
