@@ -11742,7 +11742,8 @@ Systems: remove ${sysToRemove.length} system row(s)` + (sysToRemoveWithData ? ` 
       const missing = Math.max(0, (sysData.photos || 0) - imgs.length);
       const bounds = photoRangeBounds();
       const groups = new Map();
-      imgs.forEach(o => { const k = o.t > 978307200000 ? photoDayKey(o.t) : 'none'; // systemEventTime() gives Jan 1 2000 for events without a date if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); });
+      // systemEventTime() returns Jan 1 2000 for events without a date, so those go to 'No date'
+      imgs.forEach(o => { const k = o.t > 978307200000 ? photoDayKey(o.t) : 'none'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); });
       if (missing && !groups.has('none')) groups.set('none', []);
       const keys = [...groups.keys()].sort((a, b) => a === 'none' ? 1 : b === 'none' ? -1 : b.localeCompare(a));
       const visible = keys.filter(k => !bounds || (k !== 'none' && k >= bounds[0] && k <= bounds[1]));
