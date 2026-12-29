@@ -50,6 +50,7 @@
   window.addEventListener('online', () => setTimeout(flushQueue, 1500));
   setInterval(() => { if (navigator.onLine) flushQueue(); }, 60000);
 
+  const closing = new Map(); // id -> close being saved (re-applied if the list is reloaded meanwhile)
   async function load(force) {
     if (loaded && !force) return;
     const sb = client(); if (!sb || !pid()) return;
@@ -57,6 +58,7 @@
     if (error) { note(`❌ Issues: ${/relation|does not exist/i.test(error.message) ? 'run the field_issues SQL in Supabase first' : error.message}`); return; }
     const queued = (await qAll()).filter(q => q.project_id === pid()).map(q => ({ ...q.fields, id: q.id, photos: q.photos, status: 'open', created_by_name: q.created_by_name, created_at: q.created_at, _pending: true }));
     issues = [...queued, ...(data || [])]; loaded = true;
+    issues.forEach(x => { if (closing.has(x.id)) Object.assign(x, closing.get(x.id)); });
     if (queued.length) setTimeout(flushQueue, 500);
   }
 
@@ -171,6 +173,7 @@
   window.fiResolve = async id => {
     const i = issues.find(x => x.id === id); if (!i) return;
     if (isPending(id)) { note('Waiting for signal to upload this issue'); return; }
+    if (closing.has(id)) { note('Still saving this issue, one moment'); return; }
     if (!canManageReport()) { note('Only admins or PMs can close or reopen issues'); return; }
     if (i.status === 'resolved') {
       if (!confirm('Reopen this issue?')) return;
@@ -206,22 +209,33 @@
   window.fiProofUnpick = k => { proof.splice(k, 1); proofPreview(); };
   window.fiQuick = q => { const t = document.getElementById('fiResNote'); if (!t) return; t.value = (t.value.trim() ? t.value.trim() + ' ' : '') + q; document.getElementById('fiResErr').style.display = 'none'; t.focus(); };
   window.fiResolveCancel = () => { resolving = null; proof = []; document.getElementById('fiResolveModal')?.remove(); };
+  // Closing is instant: the issue leaves Open right away and the photos upload in the background. If the server does
+  // not accept the close (or the photos cannot be kept), the issue goes back to Open with a red message.
   window.fiResolveSave = async force => {
     const i = issues.find(x => x.id === resolving); if (!i) return window.fiResolveCancel();
+    if (closing.has(i.id)) return;
     const text = document.getElementById('fiResNote')?.value.trim();
     if (!text) { const err = document.getElementById('fiResErr'); if (err) err.style.display = 'block'; document.getElementById('fiResNote')?.focus(); return; }
     if (!proof.length && force !== true) { const warn = document.getElementById('fiNoPhoto'); if (warn) warn.style.display = 'block'; return; }
     if (!navigator.onLine) { note('No signal: connect to close this issue'); return; }
-    const btn = document.getElementById('fiResSave'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    const id = i.id, files = proof.slice(), who = userName();
+    const before = { status: i.status, resolved_at: i.resolved_at ?? null, resolved_by_name: i.resolved_by_name ?? null, resolution_note: i.resolution_note ?? null, resolution_photos: i.resolution_photos || [] };
+    const quick = { status: 'resolved', resolved_at: new Date().toISOString(), resolved_by_name: who, resolution_note: text, resolution_photos: [] };
+    closing.set(id, quick); Object.assign(i, quick);
+    window.fiResolveCancel(); rerender();
+    note(files.length ? `✅ Issue closed · ${files.length} photo${files.length === 1 ? '' : 's'} uploading` : '✅ Issue closed');
+    const current = () => issues.find(x => x.id === id);
+    const revert = msg => { closing.delete(id); const c = current(); if (c) Object.assign(c, before); rerender(); note(`❌ Could not close: ${msg}. The issue is open again.`); };
     try {
       window.__photoUploadDeferred = false;
-      const urls = proof.length ? await readAndCompressPhotos(proof, 0.7, userName()) : [];
-      if (urls.some(u => String(u).startsWith('data:'))) throw new Error('the signal dropped while uploading photos; try again');
-      const patch = { status: 'resolved', resolved_at: new Date().toISOString(), resolved_by_name: userName(), resolution_note: text, resolution_photos: urls };
-      const { error } = await client().from('field_issues').update(patch).eq('id', i.id);
-      if (error) throw new Error(/resolution_/.test(error.message) ? 'run the field issue resolution SQL in Supabase first' : error.message);
-      Object.assign(i, patch); window.fiResolveCancel(); note(urls.length ? '✅ Issue closed with proof' : '✅ Issue closed'); rerender();
-    } catch (e) { note(`❌ Could not close: ${e.message || 'connection error'}`); if (btn) { btn.disabled = false; btn.textContent = '✓ Close issue'; } }
+      const urls = files.length ? await readAndCompressPhotos(files, 0.7, who) : [];
+      if (urls.some(u => String(u).startsWith('data:'))) return revert('the photos could not be saved on this device, try again');
+      const patch = { ...quick, resolution_photos: urls };
+      const { data: rows, error } = await client().from('field_issues').update(patch).eq('id', id).select('id');
+      if (error) return revert(/resolution_/.test(error.message) ? 'run the field issue resolution SQL in Supabase first' : error.message);
+      if (!rows || !rows.length) return revert('the server did not save the change');
+      closing.delete(id); const c = current(); if (c) Object.assign(c, patch); rerender();
+    } catch (e) { revert(e.message || 'connection error'); }
   };
   window.fiDelete = async id => {
     if (!confirm('Delete this issue and its record? This cannot be undone.')) return;
