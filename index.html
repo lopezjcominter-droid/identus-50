@@ -4813,9 +4813,50 @@ Object.assign(APP_TRANSLATIONS.en, {
         }
       } catch (_) { /* best effort */ }
     }
+    // Original PDFs are also kept on the device (Cache Storage), keyed by Storage path. A new upload has a
+    // new path, so a saved copy never goes stale. Capped (oldest-used removed first); any failure just
+    // falls back to downloading from Storage as before.
+    const QUANTITY_PDF_STORE = 'identus-qc-pdf-v1';
+    const QUANTITY_PDF_STORE_BUDGET = 150 * 1024 * 1024;
+    const quantityPdfStoreUrl = key => `https://qc-pdf.local/${encodeURIComponent(String(key))}`;
+    function quantityPdfStoreUse(key, set) {
+      try { const m = JSON.parse(localStorage.getItem('qcPdfUse') || '{}'); if (set) { m[key] = Date.now(); localStorage.setItem('qcPdfUse', JSON.stringify(m)); } return m; } catch (_) { return {}; }
+    }
+    async function quantityLoadPersistedPdf(key) {
+      try {
+        if (!quantityIsStoragePath(key) || !('caches' in window)) return null;
+        const res = await (await caches.open(QUANTITY_PDF_STORE)).match(quantityPdfStoreUrl(key));
+        if (!res) return null;
+        const blob = await res.blob();
+        if (!blob.size) return null;
+        quantityPdfStoreUse(key, true);
+        return blob;
+      } catch (_) { return null; }
+    }
+    async function quantityPersistPdf(key, blob) {
+      try {
+        if (!quantityIsStoragePath(key) || !('caches' in window) || !blob || !blob.size || blob.size > QUANTITY_PDF_STORE_BUDGET / 2) return;
+        const store = await caches.open(QUANTITY_PDF_STORE);
+        await store.put(quantityPdfStoreUrl(key), new Response(blob, { headers: { 'content-type': 'application/pdf', 'x-size': String(blob.size) } }));
+        quantityPdfStoreUse(key, true);
+        const use = quantityPdfStoreUse(key, false), entries = [];
+        let total = 0;
+        for (const req of await store.keys()) {
+          const res = await store.match(req); if (!res) continue;
+          const size = Number(res.headers.get('x-size')) || 0; total += size;
+          let k = ''; try { k = decodeURIComponent(new URL(req.url).pathname.slice(1)); } catch (_) {}
+          entries.push({ req, k, size, t: use[k] || 0 });
+        }
+        entries.sort((a, b) => a.t - b.t);
+        for (const e of entries) { if (total <= QUANTITY_PDF_STORE_BUDGET || e.k === key) continue; await store.delete(e.req); total -= e.size; }
+      } catch (_) {}
+    }
     async function quantityPdfBytes(key, source) {
       let blob = quantityPdfBlobCache.get(key);
       if (blob) { quantityPdfBlobCache.delete(key); quantityPdfBlobCache.set(key, blob); }
+      else if ((blob = await quantityLoadPersistedPdf(key))) {
+        quantityPdfBlobCache.set(key, blob);
+      }
       else {
         let response = await fetch(source);
         // An expired signed URL answers 400/403: sign the Storage path again once.
@@ -4827,6 +4868,7 @@ Object.assign(APP_TRANSLATIONS.en, {
         if (!response.ok) throw new Error(`Drawing download failed (${response.status})`);
         blob = await response.blob();
         quantityPdfBlobCache.set(key, blob);
+        quantityPersistPdf(key, blob);
         let total = 0; quantityPdfBlobCache.forEach(value => { total += value.size; });
         for (const [oldKey, value] of quantityPdfBlobCache) { if (total <= quantityPdfBlobCacheBudget || oldKey === key) continue; quantityPdfBlobCache.delete(oldKey); total -= value.size; }
       }
